@@ -5,6 +5,7 @@ import '../../core/localization/app_localizations.dart';
 import '../../providers/apply_data_provider.dart';
 import '../../models/legal_aid_category.dart';
 import '../../providers/draft_provider.dart';
+import '../../widgets/load_error_retry_widget.dart';
 
 class Step1CategoryScreen extends StatefulWidget {
   final VoidCallback onNext;
@@ -24,9 +25,19 @@ class _Step1CategoryScreenState extends State<Step1CategoryScreen> {
     _categoriesFuture = Provider.of<ApplyDataProvider>(context, listen: false).getLegalAidCategories();
   }
 
+  void _retryLoadCategories() {
+    setState(() {
+      _categoriesFuture = Provider.of<ApplyDataProvider>(
+        context,
+        listen: false,
+      ).getLegalAidCategories();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final draftProvider = Provider.of<DraftProvider>(context);
+    final applyDataProvider = Provider.of<ApplyDataProvider>(context);
     final selectedCatId = draftProvider.draft?.categoryId;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -35,6 +46,13 @@ class _Step1CategoryScreenState extends State<Step1CategoryScreen> {
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
+        }
+        final errorMessage = applyDataProvider.categoriesError;
+        if (snapshot.hasError || errorMessage != null) {
+          return LoadErrorRetryWidget(
+            message: errorMessage ?? 'Failed to load categories. Please try again.',
+            onRetry: _retryLoadCategories,
+          );
         }
         final list = snapshot.data ?? [];
 

@@ -5,6 +5,7 @@ import '../../core/localization/app_localizations.dart';
 import '../../providers/apply_data_provider.dart';
 import '../../models/case_type_master.dart';
 import '../../providers/draft_provider.dart';
+import '../../widgets/load_error_retry_widget.dart';
 
 class Step3CaseTypeScreen extends StatefulWidget {
   final VoidCallback onNext;
@@ -74,9 +75,19 @@ class _Step3CaseTypeScreenState extends State<Step3CaseTypeScreen> {
     widget.onNext();
   }
 
+  void _retryLoadCaseTypes() {
+    setState(() {
+      _caseTypesFuture = Provider.of<ApplyDataProvider>(
+        context,
+        listen: false,
+      ).getCaseTypes();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final draftProvider = Provider.of<DraftProvider>(context);
+    final applyDataProvider = Provider.of<ApplyDataProvider>(context);
     final selectedCaseTypeId = draftProvider.draft?.caseTypeId;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -86,6 +97,8 @@ class _Step3CaseTypeScreenState extends State<Step3CaseTypeScreen> {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
         }
+        final errorMessage = applyDataProvider.caseTypesError;
+        final hasLoadError = snapshot.hasError || errorMessage != null;
         final rawList = snapshot.data ?? [];
         final sortedList = List<CaseTypeMaster>.from(rawList)
           ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
@@ -266,7 +279,13 @@ class _Step3CaseTypeScreenState extends State<Step3CaseTypeScreen> {
                     ),
                     const SizedBox(height: 14),
 
-                    if (filteredList.isEmpty) ...[
+                    if (hasLoadError) ...[
+                      LoadErrorRetryWidget(
+                        message: errorMessage ?? 'Failed to load case types. Please try again.',
+                        onRetry: _retryLoadCaseTypes,
+                        compact: true,
+                      ),
+                    ] else if (filteredList.isEmpty) ...[
                       Padding(
                         padding: const EdgeInsets.all(16.0),
                         child: Center(

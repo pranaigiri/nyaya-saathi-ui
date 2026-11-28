@@ -7,6 +7,7 @@ import '../../providers/draft_provider.dart';
 import '../../providers/apply_data_provider.dart';
 import '../../data/models/gender_option.dart';
 import '../../data/models/district.dart';
+import '../../widgets/load_error_retry_widget.dart';
 import '../../widgets/spring_bottom_sheet.dart';
 
 // ─────────────────────────────────────────────────────────
@@ -163,18 +164,28 @@ class _Step2ApplicantDetailsScreenState
   void _saveAndNext() {
     if (!_formKey.currentState!.validate()) return;
 
-    Provider.of<DraftProvider>(context, listen: false).updateApplicantDetails(
+    final draftProvider = Provider.of<DraftProvider>(context, listen: false);
+    draftProvider.updateApplicantDetails(
       fullName: _fullNameController.text.trim(),
       gender: _effectiveGender,
       dob: _dobSelected ? _dobDisplay : null,
       villageTown: _villageTownController.text.trim(),
       districtId: _districtId ?? '',
       districtName: _districtName,
-      email: '',
+      email: draftProvider.draft?.email ?? '',
       phone: _phoneController.text.trim(),
     );
 
     widget.onNext();
+  }
+
+  void _retryLoadDistricts() {
+    setState(() {
+      _districtsFuture = Provider.of<ApplyDataProvider>(
+        context,
+        listen: false,
+      ).getDistricts();
+    });
   }
 
   // ─────────────────────────────────────────────────────
@@ -655,8 +666,23 @@ class _Step2ApplicantDetailsScreenState
                   FutureBuilder<List<District>>(
                     future: _districtsFuture,
                     builder: (context, snapshot) {
+                      final applyDataProvider = Provider.of<ApplyDataProvider>(context);
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Center(child: CircularProgressIndicator()),
+                        );
+                      }
+                      final errorMessage = applyDataProvider.districtsError;
+                      if (snapshot.hasError || errorMessage != null) {
+                        return LoadErrorRetryWidget(
+                          message: errorMessage ?? 'Failed to load districts. Please try again.',
+                          onRetry: _retryLoadDistricts,
+                          compact: true,
+                        );
+                      }
                       final districts = snapshot.data ?? const <District>[];
-                      if (districts.isEmpty && snapshot.connectionState != ConnectionState.waiting) {
+                      if (districts.isEmpty) {
                         return const Text('No districts available');
                       }
                       final selectedDistrictValue = districts.any((d) => d.id == _districtId)

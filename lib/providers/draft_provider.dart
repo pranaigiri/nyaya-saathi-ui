@@ -13,7 +13,10 @@ class DraftProvider extends ChangeNotifier {
   List<DocumentMaster> _requiredDocuments = [];
   bool _isLoading = false;
   ApplyDataProvider? _applyDataProvider;
-  final ApplicationRepository _appRepo = ApplicationRepository();
+  final ApplicationRepository _appRepo;
+
+  DraftProvider({ApplicationRepository? appRepo})
+      : _appRepo = appRepo ?? ApplicationRepository();
 
   DraftApplicationModel? get draft => _draft;
   List<DocumentMaster> get requiredDocuments => _requiredDocuments;
@@ -178,19 +181,13 @@ class DraftProvider extends ChangeNotifier {
 
   Future<void> attachDocument(String docCode, String fileName, List<int> bytes) async {
     if (_draft == null) return;
-    try {
-      final storagePath = await _appRepo.uploadDocument(
-        draftUuid: _draft!.draftUuid,
-        docCode: docCode,
-        fileName: fileName,
-        bytes: bytes,
-      );
-      _draft!.documentStoragePaths[docCode] = storagePath;
-    } catch (_) {
-      // Fallback local tracking if storage fails
-      _draft!.documentStoragePaths[docCode] = 'draft-uploads/${_draft!.draftUuid}/$docCode.jpg';
-    }
-
+    final storagePath = await _appRepo.uploadDocument(
+      draftUuid: _draft!.draftUuid,
+      docCode: docCode,
+      fileName: fileName,
+      bytes: bytes,
+    );
+    _draft!.documentStoragePaths[docCode] = storagePath;
     await saveDraft();
   }
 

@@ -1,6 +1,21 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nyaya_saathi/data/repositories/application_repository.dart';
 import 'package:nyaya_saathi/data/repositories/local_apply_repository.dart';
 import 'package:nyaya_saathi/models/draft_application_model.dart';
+import 'package:nyaya_saathi/providers/draft_provider.dart';
+
+class _FailingUploadApplicationRepository extends ApplicationRepository {
+  @override
+  Future<String> uploadDocument({
+    required String draftUuid,
+    required String docCode,
+    required String fileName,
+    required List<int> bytes,
+  }) async {
+    throw Exception('Storage upload failed');
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -34,6 +49,19 @@ void main() {
         restored.districtId,
         equals('7c7faa9f-4cbb-450d-9046-15ef51430cd9'),
       );
+    });
+
+    test('attachDocument rethrows on storage failure and leaves document unattached', () async {
+      SharedPreferences.setMockInitialValues({});
+      final provider = DraftProvider(appRepo: _FailingUploadApplicationRepository());
+      await provider.startNewDraft();
+
+      await expectLater(
+        () => provider.attachDocument('ID_PROOF', 'id.jpg', [1, 2, 3]),
+        throwsException,
+      );
+
+      expect(provider.draft!.documentStoragePaths.containsKey('ID_PROOF'), isFalse);
     });
   });
 }

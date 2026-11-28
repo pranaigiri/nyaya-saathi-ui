@@ -28,10 +28,45 @@ class DocumentPickerTile extends StatefulWidget {
 class _DocumentPickerTileState extends State<DocumentPickerTile> {
   bool _isUploading = false;
   String? _activeUploadingCode;
+  String? _uploadError;
 
   // Local cache for in-memory bytes and file names for instant preview
   final Map<String, List<int>> _localByteCache = {};
   final Map<String, String> _localFileNameCache = {};
+
+  Future<void> _handleUpload(String docCode, String fileName, List<int> bytes) async {
+    setState(() {
+      _isUploading = true;
+      _activeUploadingCode = docCode;
+      _uploadError = null;
+      _localByteCache[docCode] = bytes;
+      _localFileNameCache[docCode] = fileName;
+    });
+    try {
+      await widget.onFilePicked(docCode, fileName, bytes);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _localByteCache.remove(docCode);
+          _localFileNameCache.remove(docCode);
+          _uploadError = 'Failed to upload ${widget.doc.documentName}. Please try again.';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_uploadError!),
+            backgroundColor: AppColors.dangerRed,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isUploading = false;
+          _activeUploadingCode = null;
+        });
+      }
+    }
+  }
 
   Future<void> _pickFile(String docCode) async {
     final result = await FilePicker.platform.pickFiles(
@@ -43,17 +78,7 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
     if (result != null && result.files.isNotEmpty) {
       final file = result.files.first;
       if (file.bytes != null) {
-        setState(() {
-          _isUploading = true;
-          _activeUploadingCode = docCode;
-          _localByteCache[docCode] = file.bytes!;
-          _localFileNameCache[docCode] = file.name;
-        });
-        await widget.onFilePicked(docCode, file.name, file.bytes!);
-        setState(() {
-          _isUploading = false;
-          _activeUploadingCode = null;
-        });
+        await _handleUpload(docCode, file.name, file.bytes!);
       }
     }
   }
@@ -64,17 +89,7 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
       builder: (context) => DocumentScannerModal(
         documentTitle: widget.doc.documentName,
         onScanned: (fileName, bytes) async {
-          setState(() {
-            _isUploading = true;
-            _activeUploadingCode = docCode;
-            _localByteCache[docCode] = bytes;
-            _localFileNameCache[docCode] = fileName;
-          });
-          await widget.onFilePicked(docCode, fileName, bytes);
-          setState(() {
-            _isUploading = false;
-            _activeUploadingCode = null;
-          });
+          await _handleUpload(docCode, fileName, bytes);
         },
       ),
     );
@@ -84,6 +99,7 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
     setState(() {
       _localByteCache.remove(docCode);
       _localFileNameCache.remove(docCode);
+      _uploadError = null;
     });
     widget.onFileRemoved?.call(docCode);
     ScaffoldMessenger.of(context).showSnackBar(
@@ -194,6 +210,31 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
             ],
           ),
           const SizedBox(height: 12),
+
+          // Error message when upload failed
+          if (!isUploaded && _uploadError != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(
+                color: AppColors.dangerRed.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppColors.dangerRed.withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline, size: 14, color: AppColors.dangerRed),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _uploadError!,
+                      style: const TextStyle(fontSize: 11, color: AppColors.dangerRed, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
 
           // Attached file name indicator when uploaded
           if (isUploaded && cachedName != null) ...[
