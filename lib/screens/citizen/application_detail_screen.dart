@@ -11,7 +11,9 @@ import '../../core/services/pdf_generator_service.dart';
 import '../../core/utils/district_helper.dart';
 import '../../core/utils/phone_utils.dart';
 import '../../data/repositories/application_repository.dart';
+import '../../models/application_status.dart';
 import '../../models/legal_aid_application.dart';
+import '../../providers/application_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/status_badge.dart';
 import '../../core/utils/string_extensions.dart';
@@ -683,6 +685,12 @@ For helpline support, dial 15100 (Toll-Free).
 
             // ── 6. PDF Action Card ──────────────────────────────────
             _buildPdfActionCard(context, application, isDark),
+
+            // ── 7. Withdrawal Action Card (Active Applications only) ─
+            if (application.statusEnum.isActive) ...[
+              const SizedBox(height: 18),
+              _buildWithdrawActionCard(context, application, isDark),
+            ],
           ],
         ),
       ),
@@ -962,10 +970,7 @@ For helpline support, dial 15100 (Toll-Free).
       if (widget.onExportPdf != null) {
         await widget.onExportPdf!(bytes, filename);
       } else {
-        await Printing.layoutPdf(
-          onLayout: (_) async => bytes,
-          name: filename,
-        );
+        await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename);
       }
     } catch (_) {
       if (!mounted) return;
@@ -3005,6 +3010,247 @@ For helpline support, dial 15100 (Toll-Free).
   }
 
   void _showSignInPromptForAdvocateChange(BuildContext context) {
+    _showSignInPromptDialog(
+      context,
+      "Please sign in as a Citizen to submit an advocate change request.",
+    );
+  }
+
+  Widget _buildWithdrawActionCard(
+    BuildContext context,
+    LegalAidApplication application,
+    bool isDark,
+  ) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkSurface1 : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: AppColors.dangerRed.withValues(alpha: isDark ? 0.35 : 0.25),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.cancel_outlined,
+                color: AppColors.dangerRed,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                "Withdraw Application",
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                  color: isDark
+                      ? AppColors.textPrimaryDark
+                      : AppColors.textPrimaryLight,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            "If you no longer wish to proceed with this legal aid application, you may formally withdraw it with a stated reason.",
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.4,
+              color: isDark
+                  ? AppColors.textSecondaryDark
+                  : AppColors.textSecondaryLight,
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => _showWithdrawDialog(context),
+              icon: const Icon(
+                Icons.remove_circle_outline_rounded,
+                size: 18,
+                color: AppColors.dangerRed,
+              ),
+              label: const Text(
+                "Withdraw Application",
+                style: TextStyle(
+                  color: AppColors.dangerRed,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(
+                  color: AppColors.dangerRed.withValues(alpha: 0.5),
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showWithdrawDialog(BuildContext context) {
+    final isAuthenticated =
+        context.read<AuthProvider?>()?.isAuthenticated ?? false;
+    if (!isAuthenticated) {
+      _showSignInPromptDialog(
+        context,
+        "Please sign in as a Citizen to withdraw this application.",
+      );
+      return;
+    }
+
+    final reasonController = TextEditingController();
+    bool isSubmitting = false;
+    String? validationError;
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        final isDialogDark = Theme.of(ctx).brightness == Brightness.dark;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+            title: const Text(
+              "Withdraw Application",
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  "Are you sure you want to withdraw this application? This action cannot be undone.",
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: isDialogDark
+                        ? AppColors.textSecondaryDark
+                        : AppColors.textSecondaryLight,
+                    height: 1.4,
+                  ),
+                ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: reasonController,
+                maxLines: 3,
+                onChanged: (_) {
+                  if (validationError != null) {
+                    setDialogState(() => validationError = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  hintText: "Enter reason for withdrawal (required)...",
+                  alignLabelWithHint: true,
+                  errorText: validationError,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: isSubmitting ? null : () => Navigator.pop(ctx),
+              child: const Text("Cancel"),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.dangerRed,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: isSubmitting
+                  ? null
+                  : () async {
+                      final reason = reasonController.text.trim();
+                      if (reason.isEmpty) {
+                        setDialogState(() {
+                          validationError =
+                              "Please enter a reason for withdrawal";
+                        });
+                        return;
+                      }
+
+                      setDialogState(() {
+                        isSubmitting = true;
+                        validationError = null;
+                      });
+
+                      final targetId = _application!.id;
+                      final appProvider = context.read<ApplicationProvider?>();
+                      final success = await _repository.withdrawApplication(
+                        targetId,
+                        reason,
+                      );
+
+                      if (ctx.mounted) {
+                        Navigator.pop(ctx);
+                      }
+
+                      if (!context.mounted) return;
+
+                      if (success) {
+                        await _refreshApplicationSilently(targetId);
+                        if (mounted &&
+                            _application != null &&
+                            _application!.statusEnum !=
+                                ApplicationStatus.withdrawn) {
+                          setState(() {
+                            _application = _application!.copyWith(
+                              status: ApplicationStatus.withdrawn.dbValue,
+                              isWithdrawnByCitizen: true,
+                              withdrawalReason: reason,
+                            );
+                          });
+                        }
+                        if (mounted) {
+                          _fetchStatusHistory(targetId);
+                        }
+                        await appProvider?.refresh();
+                      }
+
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              success
+                                  ? "Application withdrawn successfully."
+                                  : "Failed to withdraw application. Please try again.",
+                            ),
+                            backgroundColor:
+                                success ? null : AppColors.dangerRed,
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                    },
+              child: isSubmitting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text("Confirm Withdrawal"),
+            ),
+          ],
+        ),
+      );
+      },
+    ).whenComplete(reasonController.dispose);
+  }
+
+  void _showSignInPromptDialog(BuildContext context, String message) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -3013,9 +3259,9 @@ For helpline support, dial 15100 (Toll-Free).
           "Sign In Required",
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
         ),
-        content: const Text(
-          "Please sign in as a Citizen to submit an advocate change request.",
-          style: TextStyle(fontSize: 13, height: 1.4),
+        content: Text(
+          message,
+          style: const TextStyle(fontSize: 13, height: 1.4),
         ),
         actions: [
           TextButton(
