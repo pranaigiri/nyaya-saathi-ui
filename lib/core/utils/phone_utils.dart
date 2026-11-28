@@ -99,19 +99,29 @@ class PhoneUtils {
   /// NALSA (National Legal Services Authority) 24x7 toll-free legal aid helpline number.
   static const String nalsaHelplineNumber = '15100';
 
-  /// Dials the NALSA toll-free legal aid helpline (15100) using the device's native dialer.
-  /// Works across both Android and iOS via the registered SIM / mobile number.
-  static Future<bool> dialNalsaHelpline() async {
-    final uri = Uri.parse('tel:$nalsaHelplineNumber');
+  /// Dials [phone] using the device's native dialer (`tel:` URI).
+  ///
+  /// Returns `false` if [phone] is empty or if the dialer cannot be launched.
+  static Future<bool> dialPhone(
+    String phone, {
+    Future<bool> Function(Uri uri)? launcher,
+  }) async {
+    final trimmed = phone.trim();
+    if (trimmed.isEmpty) return false;
+
+    final uri = Uri(scheme: 'tel', path: trimmed);
+    final launch =
+        launcher ?? ((u) => launchUrl(u, mode: LaunchMode.externalApplication));
     try {
-      if (await canLaunchUrl(uri)) {
-        return await launchUrl(uri, mode: LaunchMode.externalApplication);
-      }
-      return await launchUrl(uri, mode: LaunchMode.externalApplication);
+      return await launch(uri);
     } catch (_) {
       return false;
     }
   }
+
+  /// Dials the NALSA toll-free legal aid helpline (15100) using the device's native dialer.
+  /// Works across both Android and iOS via the registered SIM / mobile number.
+  static Future<bool> dialNalsaHelpline() => dialPhone(nalsaHelplineNumber);
 }
 
 class PhoneValidationResult {

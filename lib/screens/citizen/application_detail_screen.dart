@@ -1,24 +1,30 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/services/device_id_service.dart';
 import '../../core/utils/district_helper.dart';
+import '../../core/utils/phone_utils.dart';
 import '../../data/repositories/application_repository.dart';
 import '../../models/legal_aid_application.dart';
+import '../../providers/auth_provider.dart';
 import '../../widgets/status_badge.dart';
 import '../../core/utils/string_extensions.dart';
 import '../../core/utils/number_extensions.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../widgets/language_switcher_button.dart';
+import '../auth/login_screen.dart';
 
 class ApplicationDetailScreen extends StatefulWidget {
   final LegalAidApplication? application;
   final String? applicationId;
   final String? trackingNumber;
   final String? phoneNumber;
+  final ApplicationRepository? repository;
+  final Future<bool> Function(String phone)? onDialPhone;
 
   const ApplicationDetailScreen({
     super.key,
@@ -26,6 +32,8 @@ class ApplicationDetailScreen extends StatefulWidget {
     this.applicationId,
     this.trackingNumber,
     this.phoneNumber,
+    this.repository,
+    this.onDialPhone,
   }) : assert(
          application != null || applicationId != null || trackingNumber != null,
          'Either application, applicationId or trackingNumber must be provided',
@@ -38,7 +46,8 @@ class ApplicationDetailScreen extends StatefulWidget {
 
 class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
     with SingleTickerProviderStateMixin {
-  final ApplicationRepository _repository = ApplicationRepository();
+  late final ApplicationRepository _repository =
+      widget.repository ?? ApplicationRepository();
   LegalAidApplication? _application;
   List<Map<String, dynamic>> _statusHistory = [];
   bool _isLoading = true;
@@ -65,7 +74,8 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
       if (_application!.assignedAdvocate == null) {
         _refreshApplicationSilently(_application!.id);
       }
-    } else if (widget.trackingNumber != null && widget.trackingNumber!.trim().isNotEmpty) {
+    } else if (widget.trackingNumber != null &&
+        widget.trackingNumber!.trim().isNotEmpty) {
       _application = widget.application;
       _fetchByTrackingNumber(widget.trackingNumber!.trim(), widget.phoneNumber);
     } else if (widget.applicationId != null) {
@@ -133,7 +143,9 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
       }
       if (_application?.assignedAdvocateId != null &&
           _application?.assignedAdvocate == null) {
-        final adv = await _repository.getAdvocateById(_application!.assignedAdvocateId!);
+        final adv = await _repository.getAdvocateById(
+          _application!.assignedAdvocateId!,
+        );
         if (adv != null && mounted) {
           setState(() {
             _application = _application!.copyWith(
@@ -220,7 +232,10 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
     }
   }
 
-  Future<void> _fetchByTrackingNumber(String trackingNumber, String? phone) async {
+  Future<void> _fetchByTrackingNumber(
+    String trackingNumber,
+    String? phone,
+  ) async {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -228,7 +243,9 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
 
     try {
       final cleanTracking = trackingNumber.trim();
-      final cleanPhone = (phone != null && phone.trim().isNotEmpty) ? phone.trim() : null;
+      final cleanPhone = (phone != null && phone.trim().isNotEmpty)
+          ? phone.trim()
+          : null;
       final deviceId = await DeviceIdService.getDeviceId();
       final result = await _repository.trackApplication(
         trackingNumber: cleanTracking,
@@ -261,8 +278,12 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
         setState(() {
           _isLoading = false;
           _errorMessage = ae.code == 'RATE_LIMITED'
-              ? (ae.message.isNotEmpty ? ae.message : 'Too many requests. Please try again later.')
-              : (ae.message.isNotEmpty ? ae.message : 'Something went wrong. Please try again.');
+              ? (ae.message.isNotEmpty
+                    ? ae.message
+                    : 'Too many requests. Please try again later.')
+              : (ae.message.isNotEmpty
+                    ? ae.message
+                    : 'Something went wrong. Please try again.');
         });
       }
     } catch (_) {
@@ -297,7 +318,8 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
         }
       } catch (_) {}
     }
-    final targetTracking = widget.trackingNumber ?? _application?.trackingNumber;
+    final targetTracking =
+        widget.trackingNumber ?? _application?.trackingNumber;
     if (targetTracking != null && targetTracking.isNotEmpty) {
       await _fetchByTrackingNumber(
         targetTracking,
@@ -335,6 +357,20 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
       return DateFormat('dd MMM yyyy').format(dt);
     } catch (_) {
       return isoString.split('T')[0];
+    }
+  }
+
+  Future<void> _dialNumber(BuildContext context, String phone) async {
+    final dial = widget.onDialPhone ?? PhoneUtils.dialPhone;
+    final success = await dial(phone);
+    if (!success && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not open dialer. Please dial $phone directly.'),
+          backgroundColor: AppColors.dangerRed,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
@@ -397,15 +433,15 @@ For helpline support, dial 15100 (Toll-Free).
 
     final effectiveTracking =
         (_application != null && _application!.trackingNumber.isNotEmpty)
-            ? _application!.trackingNumber
-            : widget.trackingNumber;
+        ? _application!.trackingNumber
+        : widget.trackingNumber;
 
     final trackingDisplay =
         (effectiveTracking != null && effectiveTracking.isNotEmpty)
-            ? effectiveTracking
-            : ((_application?.id != null && _application!.id.isNotEmpty)
-                ? _application!.id.substring(0, 8)
-                : (widget.applicationId ?? 'Details'));
+        ? effectiveTracking
+        : ((_application?.id != null && _application!.id.isNotEmpty)
+              ? _application!.id.substring(0, 8)
+              : (widget.applicationId ?? 'Details'));
 
     return Title(
       title: 'Application Details — Nyaya Saathi',
@@ -413,7 +449,11 @@ For helpline support, dial 15100 (Toll-Free).
       child: Scaffold(
         appBar: AppBar(
           title: Text(
-            context.tr('case_number', fallback: 'Case #$trackingDisplay', args: {'number': trackingDisplay}),
+            context.tr(
+              'case_number',
+              fallback: 'Case #$trackingDisplay',
+              args: {'number': trackingDisplay},
+            ),
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
           ),
           leading: IconButton(
@@ -494,10 +534,12 @@ For helpline support, dial 15100 (Toll-Free).
                       if (targetTracking != null && targetTracking.isNotEmpty) {
                         _fetchByTrackingNumber(
                           targetTracking,
-                          widget.phoneNumber ?? _application?.applicantPhoneNumber,
+                          widget.phoneNumber ??
+                              _application?.applicantPhoneNumber,
                         );
                       } else {
-                        final targetId = widget.applicationId ?? _application?.id;
+                        final targetId =
+                            widget.applicationId ?? _application?.id;
                         if (targetId != null) {
                           _fetchApplicationDetails(targetId);
                         }
@@ -530,7 +572,12 @@ For helpline support, dial 15100 (Toll-Free).
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // ── 1. Case Header (Tracking ID, Status, Meta) ───────────
-            _buildHeroTrackingCard(context, application, resolvedDistrict, isDark),
+            _buildHeroTrackingCard(
+              context,
+              application,
+              resolvedDistrict,
+              isDark,
+            ),
             const SizedBox(height: 18),
 
             // ── Callback Status Card (for Quick Apply / Callback mode) ──
@@ -563,24 +610,16 @@ For helpline support, dial 15100 (Toll-Free).
                   applicant.fullName.isNotEmpty
                       ? applicant.fullName
                       : (application.isDetailsPending
-                          ? context.tr('details_pending_notice')
-                          : 'N/A'),
+                            ? context.tr('details_pending_notice')
+                            : 'N/A'),
                 ),
                 if (applicant.gender.isNotEmpty)
-                  _buildRow(
-                    "Gender",
-                    applicant.gender,
-                  ),
-                if (applicant.dateOfBirth != null && applicant.dateOfBirth!.isNotEmpty)
-                  _buildRow(
-                    "Date of Birth",
-                    applicant.dateOfBirth!,
-                  ),
+                  _buildRow("Gender", applicant.gender),
+                if (applicant.dateOfBirth != null &&
+                    applicant.dateOfBirth!.isNotEmpty)
+                  _buildRow("Date of Birth", applicant.dateOfBirth!),
                 if (applicant.villageOrTown.isUsable)
-                  _buildRow(
-                    "Village / Town",
-                    applicant.villageOrTown,
-                  ),
+                  _buildRow("Village / Town", applicant.villageOrTown),
                 _buildRow(
                   "District",
                   application.isForwarded
@@ -619,8 +658,8 @@ For helpline support, dial 15100 (Toll-Free).
                   application.summaryOfGrievance.trim().isNotEmpty
                       ? application.summaryOfGrievance
                       : (application.isDetailsPending
-                          ? context.tr('details_pending_notice')
-                          : 'General Grievance (Details recorded)'),
+                            ? context.tr('details_pending_notice')
+                            : 'General Grievance (Details recorded)'),
                 ),
                 if (application.reliefSought != null &&
                     application.reliefSought!.isNotEmpty)
@@ -741,7 +780,9 @@ For helpline support, dial 15100 (Toll-Free).
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.bold,
-                        color: isDark ? Colors.white : AppColors.textPrimaryLight,
+                        color: isDark
+                            ? Colors.white
+                            : AppColors.textPrimaryLight,
                       ),
                     ),
                   ],
@@ -749,9 +790,14 @@ For helpline support, dial 15100 (Toll-Free).
               ),
               if (application.callbackAttempts > 0)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
-                    color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.06),
+                    color: (isDark ? Colors.white : Colors.black).withValues(
+                      alpha: 0.06,
+                    ),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
@@ -837,16 +883,16 @@ For helpline support, dial 15100 (Toll-Free).
               decoration: BoxDecoration(
                 color: Colors.amber.withValues(alpha: isDark ? 0.12 : 0.08),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: Colors.amber.withValues(alpha: 0.3),
-                ),
+                border: Border.all(color: Colors.amber.withValues(alpha: 0.3)),
               ),
               child: Row(
                 children: [
                   Icon(
                     Icons.info_outline_rounded,
                     size: 16,
-                    color: isDark ? Colors.amber.shade300 : Colors.amber.shade800,
+                    color: isDark
+                        ? Colors.amber.shade300
+                        : Colors.amber.shade800,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -855,7 +901,9 @@ For helpline support, dial 15100 (Toll-Free).
                       style: TextStyle(
                         fontSize: 12,
                         height: 1.35,
-                        color: isDark ? Colors.amber.shade200 : Colors.amber.shade900,
+                        color: isDark
+                            ? Colors.amber.shade200
+                            : Colors.amber.shade900,
                       ),
                     ),
                   ),
@@ -875,9 +923,7 @@ For helpline support, dial 15100 (Toll-Free).
                   );
                 },
                 icon: const Icon(Icons.download_rounded, size: 16),
-                label: Text(
-                  context.tr('download_form_pdf'),
-                ),
+                label: Text(context.tr('download_form_pdf')),
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 12),
                   shape: RoundedRectangleBorder(
@@ -935,8 +981,9 @@ For helpline support, dial 15100 (Toll-Free).
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: (isDark ? AppColors.darkPrimary : AppColors.primaryBlue)
-                      .withValues(alpha: 0.1),
+                  color:
+                      (isDark ? AppColors.darkPrimary : AppColors.primaryBlue)
+                          .withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Row(
@@ -945,7 +992,9 @@ For helpline support, dial 15100 (Toll-Free).
                     Icon(
                       Icons.shield_outlined,
                       size: 13,
-                      color: isDark ? AppColors.darkPrimary : AppColors.primaryBlue,
+                      color: isDark
+                          ? AppColors.darkPrimary
+                          : AppColors.primaryBlue,
                     ),
                     const SizedBox(width: 5),
                     Text(
@@ -969,16 +1018,26 @@ For helpline support, dial 15100 (Toll-Free).
                 children: [
                   if (application.isDetailsPending)
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.amber.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: Colors.amber.shade700, width: 0.8),
+                        border: Border.all(
+                          color: Colors.amber.shade700,
+                          width: 0.8,
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.hourglass_top_rounded, size: 12, color: Colors.amber.shade800),
+                          Icon(
+                            Icons.hourglass_top_rounded,
+                            size: 12,
+                            color: Colors.amber.shade800,
+                          ),
                           const SizedBox(width: 4),
                           Text(
                             context.tr('details_pending_badge'),
@@ -1043,8 +1102,9 @@ For helpline support, dial 15100 (Toll-Free).
                   ),
                 ),
                 Material(
-                  color: (isDark ? AppColors.darkPrimary : AppColors.primaryBlue)
-                      .withValues(alpha: 0.12),
+                  color:
+                      (isDark ? AppColors.darkPrimary : AppColors.primaryBlue)
+                          .withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(8),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(8),
@@ -1114,14 +1174,21 @@ For helpline support, dial 15100 (Toll-Free).
               if (application.isForwarded) ...[
                 const SizedBox(width: 6),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
-                    color: (isDark ? AppColors.amberGold : AppColors.warningOrange)
-                        .withValues(alpha: 0.15),
+                    color:
+                        (isDark ? AppColors.amberGold : AppColors.warningOrange)
+                            .withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(4),
                     border: Border.all(
-                      color: (isDark ? AppColors.amberGold : AppColors.warningOrange)
-                          .withValues(alpha: 0.4),
+                      color:
+                          (isDark
+                                  ? AppColors.amberGold
+                                  : AppColors.warningOrange)
+                              .withValues(alpha: 0.4),
                     ),
                   ),
                   child: Text(
@@ -1129,7 +1196,9 @@ For helpline support, dial 15100 (Toll-Free).
                     style: TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w700,
-                      color: isDark ? AppColors.amberGold : AppColors.warningOrange,
+                      color: isDark
+                          ? AppColors.amberGold
+                          : AppColors.warningOrange,
                     ),
                   ),
                 ),
@@ -1139,7 +1208,9 @@ For helpline support, dial 15100 (Toll-Free).
           const SizedBox(height: 12),
           Divider(
             height: 1,
-            color: isDark ? AppColors.borderDarkSubtle : const Color(0xFFF1F5F9),
+            color: isDark
+                ? AppColors.borderDarkSubtle
+                : const Color(0xFFF1F5F9),
           ),
           const SizedBox(height: 12),
 
@@ -1234,8 +1305,9 @@ For helpline support, dial 15100 (Toll-Free).
               Container(
                 padding: const EdgeInsets.all(6),
                 decoration: BoxDecoration(
-                  color: (isDark ? AppColors.darkPrimary : AppColors.primaryBlue)
-                      .withValues(alpha: 0.12),
+                  color:
+                      (isDark ? AppColors.darkPrimary : AppColors.primaryBlue)
+                          .withValues(alpha: 0.12),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
@@ -1274,7 +1346,9 @@ For helpline support, dial 15100 (Toll-Free).
           const SizedBox(height: 20),
           Divider(
             height: 1,
-            color: isDark ? AppColors.borderDarkSubtle : const Color(0xFFF1F5F9),
+            color: isDark
+                ? AppColors.borderDarkSubtle
+                : const Color(0xFFF1F5F9),
           ),
           const SizedBox(height: 16),
 
@@ -1385,10 +1459,18 @@ For helpline support, dial 15100 (Toll-Free).
 
     final successCol = isDark ? AppColors.mintGreen : AppColors.successGreen;
     final activeCol = isDark ? AppColors.darkPrimary : AppColors.primaryBlue;
-    final upcomingNodeCol = isDark ? AppColors.darkSurface2 : const Color(0xFFF1F5F9);
-    final upcomingBorderCol = isDark ? AppColors.darkSurface3 : const Color(0xFFCBD5E1);
-    final upcomingLineCol = isDark ? AppColors.darkSurface3 : const Color(0xFFE2E8F0);
-    final upcomingIconCol = isDark ? AppColors.textSecondaryDark : const Color(0xFF94A3B8);
+    final upcomingNodeCol = isDark
+        ? AppColors.darkSurface2
+        : const Color(0xFFF1F5F9);
+    final upcomingBorderCol = isDark
+        ? AppColors.darkSurface3
+        : const Color(0xFFCBD5E1);
+    final upcomingLineCol = isDark
+        ? AppColors.darkSurface3
+        : const Color(0xFFE2E8F0);
+    final upcomingIconCol = isDark
+        ? AppColors.textSecondaryDark
+        : const Color(0xFF94A3B8);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1619,11 +1701,7 @@ For helpline support, dial 15100 (Toll-Free).
                 ),
                 child: Center(
                   child: isFirst
-                      ? Icon(
-                          statusIcon,
-                          size: 13,
-                          color: Colors.white,
-                        )
+                      ? Icon(statusIcon, size: 13, color: Colors.white)
                       : Container(
                           width: 6,
                           height: 6,
@@ -1639,7 +1717,9 @@ For helpline support, dial 15100 (Toll-Free).
                   child: Container(
                     width: 2,
                     margin: const EdgeInsets.symmetric(vertical: 4),
-                    color: isDark ? AppColors.borderDark : const Color(0xFFCBD5E1),
+                    color: isDark
+                        ? AppColors.borderDark
+                        : const Color(0xFFCBD5E1),
                   ),
                 ),
             ],
@@ -1650,10 +1730,14 @@ For helpline support, dial 15100 (Toll-Free).
           Expanded(
             child: Container(
               margin: const EdgeInsets.only(bottom: 18),
-              padding: isFirst ? const EdgeInsets.all(12) : const EdgeInsets.only(bottom: 4),
+              padding: isFirst
+                  ? const EdgeInsets.all(12)
+                  : const EdgeInsets.only(bottom: 4),
               decoration: isFirst
                   ? BoxDecoration(
-                      color: isDark ? AppColors.darkSurface2 : const Color(0xFFF8FAFC),
+                      color: isDark
+                          ? AppColors.darkSurface2
+                          : const Color(0xFFF8FAFC),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                         color: isDark
@@ -1813,12 +1897,17 @@ For helpline support, dial 15100 (Toll-Free).
     final advocate = application.assignedAdvocate;
     final String advocateName =
         advocate?.fullName ??
-        application.assignedAdvocateName.orPlaceholder('Assigned Panel Advocate');
+        application.assignedAdvocateName.orPlaceholder(
+          'Assigned Panel Advocate',
+        );
     final String enrollmentNumber =
         advocate?.enrollmentNumber.isNotEmpty == true
         ? advocate!.enrollmentNumber
         : 'Sikkim State Bar Council Panel';
-    final String? primaryPhone = advocate?.primaryPhoneNumber;
+    final String? primaryPhone =
+        advocate?.primaryPhoneNumber.trim().isNotEmpty == true
+        ? advocate!.primaryPhoneNumber.trim()
+        : null;
     final String? secondaryPhone = advocate?.secondaryPhoneNumber;
     final String? email = advocate?.primaryEmail;
     final String? officeAddress = advocate?.officeAddress;
@@ -1867,11 +1956,7 @@ For helpline support, dial 15100 (Toll-Free).
             ),
             child: Row(
               children: [
-                Icon(
-                  Icons.shield_rounded,
-                  color: accentCol,
-                  size: 19,
-                ),
+                Icon(Icons.shield_rounded, color: accentCol, size: 19),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -1902,10 +1987,11 @@ For helpline support, dial 15100 (Toll-Free).
                   children: [
                     CircleAvatar(
                       radius: 28,
-                      backgroundColor: (isDark
-                              ? AppColors.darkPrimary
-                              : AppColors.primaryBlue)
-                          .withValues(alpha: isDark ? 0.25 : 0.12),
+                      backgroundColor:
+                          (isDark
+                                  ? AppColors.darkPrimary
+                                  : AppColors.primaryBlue)
+                              .withValues(alpha: isDark ? 0.25 : 0.12),
                       child: Text(
                         initials,
                         style: TextStyle(
@@ -1991,10 +2077,11 @@ For helpline support, dial 15100 (Toll-Free).
                                 vertical: 2,
                               ),
                               decoration: BoxDecoration(
-                                color: (isDark
-                                        ? AppColors.amberGold
-                                        : AppColors.accentGold)
-                                    .withValues(alpha: 0.14),
+                                color:
+                                    (isDark
+                                            ? AppColors.amberGold
+                                            : AppColors.accentGold)
+                                        .withValues(alpha: 0.14),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Row(
@@ -2036,16 +2123,15 @@ For helpline support, dial 15100 (Toll-Free).
                     Expanded(
                       child: ElevatedButton.icon(
                         onPressed: () {
-                          final phone = primaryPhone ?? "15100";
-                          _copyToClipboard(
-                            context,
-                            phone,
-                            primaryPhone != null ? "Phone number" : "SLSA Helpline",
-                          );
+                          final phone =
+                              primaryPhone ?? PhoneUtils.nalsaHelplineNumber;
+                          _dialNumber(context, phone);
                         },
                         icon: const Icon(Icons.phone_rounded, size: 16),
                         label: Text(
-                          primaryPhone != null ? "Call Advocate" : "Call Helpline",
+                          primaryPhone != null
+                              ? "Call Advocate"
+                              : "Call Helpline",
                           style: const TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w700,
@@ -2081,7 +2167,10 @@ For helpline support, dial 15100 (Toll-Free).
                         icon: const Icon(Icons.copy_rounded, size: 15),
                         label: const Text(
                           "Copy Details",
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 10),
@@ -2113,9 +2202,7 @@ For helpline support, dial 15100 (Toll-Free).
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
-                    color: isDark
-                        ? AppColors.skyBlue
-                        : AppColors.primaryBlue,
+                    color: isDark ? AppColors.skyBlue : AppColors.primaryBlue,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -2186,9 +2273,7 @@ For helpline support, dial 15100 (Toll-Free).
                   _buildAdvocateContactRow(
                     context: context,
                     icon: Icons.location_on_outlined,
-                    iconColor: isDark
-                        ? const Color(0xFFA78BFA)
-                        : Colors.purple,
+                    iconColor: isDark ? const Color(0xFFA78BFA) : Colors.purple,
                     title: "Chamber / Office Address",
                     value: officeAddress,
                     copyValue: officeAddress,
@@ -2311,11 +2396,7 @@ For helpline support, dial 15100 (Toll-Free).
             ),
             child: Row(
               children: [
-                Icon(
-                  Icons.hourglass_top_rounded,
-                  color: amberCol,
-                  size: 20,
-                ),
+                Icon(Icons.hourglass_top_rounded, color: amberCol, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -2361,9 +2442,7 @@ For helpline support, dial 15100 (Toll-Free).
                     Container(
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: amberCol.withValues(
-                          alpha: isDark ? 0.2 : 0.1,
-                        ),
+                        color: amberCol.withValues(alpha: isDark ? 0.2 : 0.1),
                         shape: BoxShape.circle,
                       ),
                       child: Icon(
@@ -2488,7 +2567,9 @@ For helpline support, dial 15100 (Toll-Free).
                           style: TextStyle(fontSize: 12),
                         ),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: isDark ? AppColors.darkPrimary : AppColors.primaryBlue,
+                          backgroundColor: isDark
+                              ? AppColors.darkPrimary
+                              : AppColors.primaryBlue,
                           foregroundColor: Colors.white,
                           visualDensity: VisualDensity.compact,
                           padding: const EdgeInsets.symmetric(vertical: 8),
@@ -2497,11 +2578,8 @@ For helpline support, dial 15100 (Toll-Free).
                     ),
                     const SizedBox(width: 10),
                     OutlinedButton.icon(
-                      onPressed: () => _copyToClipboard(
-                        context,
-                        "15100",
-                        "SLSA Helpline Number",
-                      ),
+                      onPressed: () =>
+                          _dialNumber(context, PhoneUtils.nalsaHelplineNumber),
                       icon: const Icon(Icons.phone_outlined, size: 15),
                       label: const Text(
                         "Helpline",
@@ -2538,9 +2616,7 @@ For helpline support, dial 15100 (Toll-Free).
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
-        color: isDark
-            ? AppColors.darkSurface3
-            : const Color(0xFFF8FAFC),
+        color: isDark ? AppColors.darkSurface3 : const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: isDark ? AppColors.borderDarkSubtle : const Color(0xFFE2E8F0),
@@ -2660,8 +2736,9 @@ For helpline support, dial 15100 (Toll-Free).
               Container(
                 padding: const EdgeInsets.all(6),
                 decoration: BoxDecoration(
-                  color: (isDark ? AppColors.darkPrimary : AppColors.primaryBlue)
-                      .withValues(alpha: 0.12),
+                  color:
+                      (isDark ? AppColors.darkPrimary : AppColors.primaryBlue)
+                          .withValues(alpha: 0.12),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
@@ -2688,7 +2765,9 @@ For helpline support, dial 15100 (Toll-Free).
           const SizedBox(height: 14),
           Divider(
             height: 1,
-            color: isDark ? AppColors.borderDarkSubtle : const Color(0xFFF1F5F9),
+            color: isDark
+                ? AppColors.borderDarkSubtle
+                : const Color(0xFFF1F5F9),
           ),
           const SizedBox(height: 14),
           ...children,
@@ -2770,6 +2849,13 @@ For helpline support, dial 15100 (Toll-Free).
   }
 
   void _showAdvocateChangeDialog(BuildContext context) {
+    final isAuthenticated =
+        context.read<AuthProvider?>()?.isAuthenticated ?? false;
+    if (!isAuthenticated) {
+      _showSignInPromptForAdvocateChange(context);
+      return;
+    }
+
     final reasonController = TextEditingController();
     bool isSubmitting = false;
 
@@ -2846,8 +2932,11 @@ For helpline support, dial 15100 (Toll-Free).
                             content: Text(
                               success
                                   ? "Advocate change request submitted successfully to SLSA."
-                                  : "Request submitted. SLSA admin will review your case.",
+                                  : "Failed to submit advocate change request. Please try again.",
                             ),
+                            backgroundColor: success
+                                ? null
+                                : AppColors.dangerRed,
                             behavior: SnackBarBehavior.floating,
                           ),
                         );
@@ -2866,6 +2955,39 @@ For helpline support, dial 15100 (Toll-Free).
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _showSignInPromptForAdvocateChange(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text(
+          "Sign In Required",
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+        ),
+        content: const Text(
+          "Please sign in as a Citizen to submit an advocate change request.",
+          style: TextStyle(fontSize: 13, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text("Cancel"),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const LoginScreen()),
+              );
+            },
+            child: const Text("Sign In"),
+          ),
+        ],
       ),
     );
   }

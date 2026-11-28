@@ -75,4 +75,62 @@ void main() {
       expect(PhoneUtils.maskPhone(null), equals('******'));
     });
   });
+
+  group('PhoneUtils.dialPhone', () {
+    test('constructs tel: URI and returns true when launcher succeeds', () async {
+      Uri? launchedUri;
+      final result = await PhoneUtils.dialPhone(
+        '9876543210',
+        launcher: (uri) async {
+          launchedUri = uri;
+          return true;
+        },
+      );
+
+      expect(result, isTrue);
+      expect(launchedUri, Uri.parse('tel:9876543210'));
+    });
+
+    test('trims whitespace and dials helpline 15100', () async {
+      Uri? launchedUri;
+      final result = await PhoneUtils.dialPhone(
+        ' 15100 ',
+        launcher: (uri) async {
+          launchedUri = uri;
+          return true;
+        },
+      );
+
+      expect(result, isTrue);
+      expect(launchedUri, Uri.parse('tel:15100'));
+    });
+
+    test('returns false without calling launcher when phone is empty', () async {
+      var called = false;
+      final result = await PhoneUtils.dialPhone(
+        '   ',
+        launcher: (uri) async {
+          called = true;
+          return true;
+        },
+      );
+
+      expect(result, isFalse);
+      expect(called, isFalse);
+    });
+
+    test('returns false when launcher throws or returns false', () async {
+      final failResult = await PhoneUtils.dialPhone(
+        '15100',
+        launcher: (_) async => false,
+      );
+      expect(failResult, isFalse);
+
+      final throwResult = await PhoneUtils.dialPhone(
+        '15100',
+        launcher: (_) async => throw Exception('No dialer'),
+      );
+      expect(throwResult, isFalse);
+    });
+  });
 }
