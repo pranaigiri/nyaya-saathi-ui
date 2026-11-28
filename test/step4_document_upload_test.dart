@@ -107,7 +107,7 @@ void main() {
       await draftProvider.startNewDraft();
     });
 
-    Widget createTestWidget({VoidCallback? onNext, VoidCallback? onBack}) {
+    Widget createTestWidget({VoidCallback? onNext}) {
       return MultiProvider(
         providers: [
           ChangeNotifierProvider<ApplyDataProvider>.value(value: applyDataProvider),
@@ -117,7 +117,6 @@ void main() {
           home: Scaffold(
             body: Step4DocumentUploadScreen(
               onNext: onNext ?? () {},
-              onBack: onBack ?? () {},
             ),
           ),
         ),
@@ -182,7 +181,6 @@ void main() {
             home: Scaffold(
               body: Step4DocumentUploadScreen(
                 onNext: () {},
-                onBack: () {},
               ),
             ),
           ),

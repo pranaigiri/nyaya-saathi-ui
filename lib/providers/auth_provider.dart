@@ -18,17 +18,20 @@ class AuthProvider extends ChangeNotifier {
   StreamSubscription<AuthState>? _authSubscription;
 
   Profile? get profile => _profile;
-  bool get isAuthenticated => Supabase.instance.client.auth.currentUser != null && _profile != null;
+  bool get isAuthenticated =>
+      Supabase.instance.client.auth.currentUser != null && _profile != null;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   String get userName => _profile?.fullName ?? 'Citizen User';
   String get userEmail => _profile?.email ?? currentUser?.email ?? '';
-  String get userPhoneOrEmail => _profile?.phoneNumber ?? _profile?.email ?? currentUser?.email ?? '';
+  String get userPhoneOrEmail =>
+      _profile?.phoneNumber ?? _profile?.email ?? currentUser?.email ?? '';
   User? get currentUser => Supabase.instance.client.auth.currentUser;
 
   @override
   void notifyListeners() {
-    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         super.notifyListeners();
       });
@@ -38,12 +41,15 @@ class AuthProvider extends ChangeNotifier {
   }
 
   void listenToAuthChanges() {
-    _authSubscription = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+    _authSubscription = Supabase.instance.client.auth.onAuthStateChange.listen((
+      data,
+    ) {
       final event = data.event;
       if (event == AuthChangeEvent.signedOut) {
         _profile = null;
         notifyListeners();
-      } else if (event == AuthChangeEvent.signedIn || event == AuthChangeEvent.tokenRefreshed) {
+      } else if (event == AuthChangeEvent.signedIn ||
+          event == AuthChangeEvent.tokenRefreshed) {
         NotificationService.instance.syncTokenWithBackend();
       }
     });
@@ -99,7 +105,8 @@ class AuthProvider extends ChangeNotifier {
       if (result == 'citizen') {
         NotificationService.instance.syncTokenWithBackend();
       } else if (result == 'non_citizen') {
-        _errorMessage = 'Access denied. Only citizens may use this application.';
+        _errorMessage =
+            'Access denied. Only citizens may use this application.';
         await signOut(silent: true);
       }
 
@@ -112,7 +119,8 @@ class AuthProvider extends ChangeNotifier {
       return 'error';
     } catch (e) {
       _isLoading = false;
-      _errorMessage = 'Unable to connect. Please check your internet connection.';
+      _errorMessage =
+          'Unable to connect. Please check your internet connection.';
       notifyListeners();
       return 'error';
     }
@@ -131,9 +139,7 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final data = <String, dynamic>{
-        'full_name': fullName.trim(),
-      };
+      final data = <String, dynamic>{'full_name': fullName.trim()};
       if (phoneNumber != null && phoneNumber.trim().isNotEmpty) {
         data['phone_number'] = phoneNumber.trim();
       }
@@ -160,7 +166,8 @@ class AuthProvider extends ChangeNotifier {
         return 'confirmation_required';
       } else {
         _isLoading = false;
-        _errorMessage = 'Registration could not be completed. Please try again.';
+        _errorMessage =
+            'Registration could not be completed. Please try again.';
         notifyListeners();
         return 'error';
       }
@@ -171,7 +178,8 @@ class AuthProvider extends ChangeNotifier {
       return 'error';
     } catch (e) {
       _isLoading = false;
-      _errorMessage = 'Unable to connect. Please check your internet connection.';
+      _errorMessage =
+          'Unable to connect. Please check your internet connection.';
       notifyListeners();
       return 'error';
     }
@@ -184,8 +192,10 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final resetPassword = resetPasswordFn ??
-          (targetEmail) => Supabase.instance.client.auth.resetPasswordForEmail(targetEmail);
+      final resetPassword =
+          resetPasswordFn ??
+          (targetEmail) =>
+              Supabase.instance.client.auth.resetPasswordForEmail(targetEmail);
       await resetPassword(email.trim());
       _isLoading = false;
       notifyListeners();
@@ -197,15 +207,11 @@ class AuthProvider extends ChangeNotifier {
       return false;
     } catch (e) {
       _isLoading = false;
-      _errorMessage = 'Unable to connect. Please check your internet connection.';
+      _errorMessage =
+          'Unable to connect. Please check your internet connection.';
       notifyListeners();
       return false;
     }
-  }
-
-  /// Alias for backward compatibility with older UI calls
-  Future<void> loginAsCitizen(String identifier) async {
-    // Used if any legacy screen calls loginAsCitizen
   }
 
   /// Fetch profile from DB using get_my_profile() RPC
@@ -250,7 +256,8 @@ class AuthProvider extends ChangeNotifier {
         final profile = Profile.fromJson(response);
         if (!profile.isCitizen) return 'non_citizen';
         if (!profile.isActive) {
-          _errorMessage = 'Your account has been suspended. Please contact SLSA.';
+          _errorMessage =
+              'Your account has been suspended. Please contact SLSA.';
           return 'error';
         }
 
@@ -298,7 +305,8 @@ class AuthProvider extends ChangeNotifier {
       if (email != null) updates['email'] = email.trim();
       if (dob != null) updates['dob'] = dob.trim();
       if (gender != null) updates['gender'] = gender.trim();
-      if (villageOrTown != null) updates['village_or_town'] = villageOrTown.trim();
+      if (villageOrTown != null)
+        updates['village_or_town'] = villageOrTown.trim();
       if (districtId != null) updates['district_id'] = districtId;
       updates['updated_at'] = DateTime.now().toIso8601String();
 
@@ -322,22 +330,31 @@ class AuthProvider extends ChangeNotifier {
 
   String _mapAuthError(AuthException e) {
     final msg = e.message.toLowerCase();
-    if (msg.contains('invalid login credentials') || msg.contains('invalid_credentials')) {
+    if (msg.contains('invalid login credentials') ||
+        msg.contains('invalid_credentials')) {
       return 'Invalid email or password. Please try again.';
     }
-    if (msg.contains('already registered') || msg.contains('user already exists') || msg.contains('email already in use')) {
+    if (msg.contains('already registered') ||
+        msg.contains('user already exists') ||
+        msg.contains('email already in use')) {
       return 'An account with this email already exists. Please sign in instead.';
     }
     if (msg.contains('email not confirmed')) {
       return 'Please confirm your email address first.';
     }
-    if (msg.contains('password') && (msg.contains('least 6') || msg.contains('weak') || msg.contains('short'))) {
+    if (msg.contains('password') &&
+        (msg.contains('least 6') ||
+            msg.contains('weak') ||
+            msg.contains('short'))) {
       return 'Password should be at least 6 characters long.';
     }
-    if (msg.contains('invalid email') || msg.contains('unable to validate email')) {
+    if (msg.contains('invalid email') ||
+        msg.contains('unable to validate email')) {
       return 'Please enter a valid email address.';
     }
-    if (msg.contains('too many requests') || msg.contains('rate_limit') || msg.contains('rate limit')) {
+    if (msg.contains('too many requests') ||
+        msg.contains('rate_limit') ||
+        msg.contains('rate limit')) {
       return 'Too many attempts. Please wait a moment and try again.';
     }
     return 'Authentication error: ${e.message}';

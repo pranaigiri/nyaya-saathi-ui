@@ -107,5 +107,25 @@ void main() {
 
       expect(find.text('Please enter your Application Number'), findsOneWidget);
     });
+
+    testWidgets('Direct ID format examples are non-interactive hint text', (tester) async {
+      await tester.pumpWidget(createTrackingScreen());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Direct ID'));
+      await tester.pumpAndSettle();
+
+      // Format examples should be visible as non-interactive hint text
+      final hintFinder = find.textContaining('skgtk2600034');
+      expect(hintFinder, findsOneWidget);
+
+      // Tapping the format hint must NOT populate the tracking ID field
+      await tester.tap(hintFinder);
+      await tester.pumpAndSettle();
+
+      final trackingField = find.widgetWithText(TextFormField, 'Full Tracking ID *');
+      final textField = tester.widget<TextFormField>(trackingField);
+      expect(textField.controller?.text ?? '', isEmpty);
+    });
   });
 }

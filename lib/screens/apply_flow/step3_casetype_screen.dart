@@ -9,12 +9,10 @@ import '../../widgets/load_error_retry_widget.dart';
 
 class Step3CaseTypeScreen extends StatefulWidget {
   final VoidCallback onNext;
-  final VoidCallback onBack;
 
   const Step3CaseTypeScreen({
     super.key,
     required this.onNext,
-    required this.onBack,
   });
 
   @override

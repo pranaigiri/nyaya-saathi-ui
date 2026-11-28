@@ -1527,46 +1527,11 @@ class _TrackingScreenState extends State<TrackingScreen> {
           },
         ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          children: [
-            const Text(
-              "Accepts: ",
-              style: TextStyle(fontSize: 11, color: AppColors.textSecondaryLight),
-            ),
-            _buildSampleChip("skgtk2600034"),
-            _buildSampleChip("sk-gtk-26-00034"),
-            _buildSampleChip("sk gtk 26 00034"),
-          ],
+        const Text(
+          "Accepted formats: skgtk2600034, sk-gtk-26-00034, sk gtk 26 00034",
+          style: TextStyle(fontSize: 11, color: AppColors.textSecondaryLight),
         ),
       ],
-    );
-  }
-
-  Widget _buildSampleChip(String sample) {
-    return InkWell(
-      onTap: () {
-        setState(() {
-          _directTrackingController.text = TrackingNumberHelper.normalize(sample);
-        });
-      },
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(
-          color: _violet.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Text(
-          sample,
-          style: const TextStyle(
-            fontSize: 10.5,
-            color: _violet,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      ),
     );
   }
 

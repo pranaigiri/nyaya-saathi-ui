@@ -8,12 +8,10 @@ import '../../widgets/document_picker_tile.dart';
 
 class Step4DocumentUploadScreen extends StatelessWidget {
   final VoidCallback onNext;
-  final VoidCallback onBack;
 
   const Step4DocumentUploadScreen({
     super.key,
     required this.onNext,
-    required this.onBack,
   });
 
   @override

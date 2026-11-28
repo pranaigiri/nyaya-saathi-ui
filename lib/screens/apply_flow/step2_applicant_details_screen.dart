@@ -15,12 +15,10 @@ import '../../widgets/spring_bottom_sheet.dart';
 // ─────────────────────────────────────────────────────────
 class Step2ApplicantDetailsScreen extends StatefulWidget {
   final VoidCallback onNext;
-  final VoidCallback onBack;
 
   const Step2ApplicantDetailsScreen({
     super.key,
     required this.onNext,
-    required this.onBack,
   });
 
   @override

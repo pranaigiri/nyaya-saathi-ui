@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../../../core/utils/phone_utils.dart';
 
 class ChatTab extends StatefulWidget {
-  const ChatTab({super.key});
+  final Future<bool> Function(Uri uri)? uriLauncher;
+
+  const ChatTab({super.key, this.uriLauncher});
 
   @override
   State<ChatTab> createState() => _ChatTabState();
@@ -11,6 +15,34 @@ class ChatTab extends StatefulWidget {
 
 class _ChatTabState extends State<ChatTab> {
   static const int _faqCount = 8;
+  static const String _primaryHelpline = PhoneUtils.nalsaHelplineNumber;
+  static const String _landlineHelpline = '03592-205377';
+  static const String _supportEmail = 'sikkim_slsa@live.com';
+
+  Future<void> _launchContactUri(Uri uri, String fallbackMessage) async {
+    bool launched = false;
+    try {
+      if (uri.scheme == 'tel') {
+        launched = await PhoneUtils.dialPhone(
+          uri.path,
+          launcher: widget.uriLauncher,
+        );
+      } else {
+        final launcher =
+            widget.uriLauncher ??
+            ((u) => launchUrl(u, mode: LaunchMode.externalApplication));
+        launched = await launcher(uri);
+      }
+    } catch (_) {
+      launched = false;
+    }
+
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(fallbackMessage)),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -94,8 +126,23 @@ class _ChatTabState extends State<ChatTab> {
                 _buildContactRow(
                   icon: Icons.phone_in_talk_rounded,
                   title: context.tr("toll_free_helpline"),
-                  value: context.tr("toll_free_value", fallback: "15100 / 03592-205377"),
                   isDark: isDark,
+                  valueWidget: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      _buildPhoneLink(_primaryHelpline),
+                      const Text(
+                        '/',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      _buildPhoneLink(_landlineHelpline),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 12),
 
@@ -103,8 +150,14 @@ class _ChatTabState extends State<ChatTab> {
                 _buildContactRow(
                   icon: Icons.email_rounded,
                   title: context.tr("email_support"),
-                  value: context.tr("email_support_value", fallback: "sikkim_slsa@live.com"),
                   isDark: isDark,
+                  valueWidget: _buildActionLink(
+                    label: context.tr("email_support_value", fallback: _supportEmail),
+                    onTap: () => _launchContactUri(
+                      Uri(scheme: 'mailto', path: _supportEmail),
+                      'Could not open email app. Please email $_supportEmail.',
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 12),
 
@@ -197,10 +250,44 @@ class _ChatTabState extends State<ChatTab> {
     );
   }
 
+  Widget _buildPhoneLink(String number) {
+    return _buildActionLink(
+      label: number,
+      onTap: () => _launchContactUri(
+        Uri(scheme: 'tel', path: number),
+        'Could not open dialer. Please dial $number directly.',
+      ),
+    );
+  }
+
+  Widget _buildActionLink({
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(4),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: AppColors.primaryBlue,
+            decoration: TextDecoration.underline,
+            decorationColor: AppColors.primaryBlue,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildContactRow({
     required IconData icon,
     required String title,
-    required String value,
+    String? value,
+    Widget? valueWidget,
     required bool isDark,
   }) {
     return Row(
@@ -222,13 +309,14 @@ class _ChatTabState extends State<ChatTab> {
                 ),
               ),
               const SizedBox(height: 2),
-              Text(
-                value,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+              valueWidget ??
+                  Text(
+                    value ?? '',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
             ],
           ),
         ),

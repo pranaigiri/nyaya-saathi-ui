@@ -118,7 +118,6 @@ void main() {
           draftProvider: draftProvider,
           child: Step2ApplicantDetailsScreen(
             onNext: () => nextCalled = true,
-            onBack: () {},
           ),
         ),
       );
@@ -169,7 +168,7 @@ void main() {
         wrapWithProviders(
           applyDataProvider: applyDataProvider,
           draftProvider: draftProvider,
-          child: Step2ApplicantDetailsScreen(onNext: () {}, onBack: () {}),
+          child: Step2ApplicantDetailsScreen(onNext: () {}),
         ),
       );
       await tester.pumpAndSettle();
@@ -197,7 +196,7 @@ void main() {
         wrapWithProviders(
           applyDataProvider: applyDataProvider,
           draftProvider: draftProvider,
-          child: Step3CaseTypeScreen(onNext: () {}, onBack: () {}),
+          child: Step3CaseTypeScreen(onNext: () {}),
         ),
       );
       await tester.pumpAndSettle();

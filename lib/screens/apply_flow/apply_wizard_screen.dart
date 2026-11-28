@@ -132,9 +132,9 @@ class _ApplyWizardScreenState extends State<ApplyWizardScreen> {
               index: _currentStep,
               children: [
                 Step1CategoryScreen(onNext: _nextStep),
-                Step2ApplicantDetailsScreen(onNext: _nextStep, onBack: _prevStep),
-                Step3CaseTypeScreen(onNext: _nextStep, onBack: _prevStep),
-                Step4DocumentUploadScreen(onNext: _nextStep, onBack: _prevStep),
+                Step2ApplicantDetailsScreen(onNext: _nextStep),
+                Step3CaseTypeScreen(onNext: _nextStep),
+                Step4DocumentUploadScreen(onNext: _nextStep),
                 Step5ReviewSubmitScreen(onBack: _prevStep),
               ],
             ),

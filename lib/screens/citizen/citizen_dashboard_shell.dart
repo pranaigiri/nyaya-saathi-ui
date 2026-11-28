@@ -174,8 +174,8 @@ class _CitizenDashboardShellState extends State<CitizenDashboardShell> {
             label: context.tr("tab_notifications"),
           ),
           BottomNavigationBarItem(
-            icon: const Icon(Icons.chat_outlined),
-            activeIcon: const Icon(Icons.chat_rounded),
+            icon: const Icon(Icons.help_outline_rounded),
+            activeIcon: const Icon(Icons.help_rounded),
             label: context.tr("tab_chat"),
           ),
         ],

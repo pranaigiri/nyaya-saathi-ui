@@ -114,7 +114,6 @@ void main() {
           home: Scaffold(
             body: Step3CaseTypeScreen(
               onNext: () {},
-              onBack: () {},
             ),
           ),
         ),
@@ -239,7 +238,6 @@ void main() {
             home: Scaffold(
               body: Step3CaseTypeScreen(
                 onNext: () => nextCalled = true,
-                onBack: () {},
               ),
             ),
           ),
@@ -284,7 +282,6 @@ void main() {
             home: Scaffold(
               body: Step3CaseTypeScreen(
                 onNext: () => nextCalled = true,
-                onBack: () {},
               ),
             ),
           ),
