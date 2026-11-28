@@ -124,6 +124,7 @@
   "details_pending_badge": "Details Pending",
   "download_form_pdf": "Download Form PDF",
   "pdf_disabled_details_pending": "Form PDF will be available after remaining details are collected by SLSA.",
+  "pdf_export_error": "Could not export application PDF. Please try again.",
   "no_applications_yet": "No applications filed yet.",
   "no_applications_sub": "When you submit a legal aid application, it will appear here.",
   "applicant_label": "Applicant",

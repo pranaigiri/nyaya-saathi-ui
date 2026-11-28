@@ -124,6 +124,7 @@
   "details_pending_badge": "विवरण लंबित",
   "download_form_pdf": "फॉर्म PDF डाउनलोड करें",
   "pdf_disabled_details_pending": "SLSA द्वारा शेष विवरण एकत्र करने के बाद फॉर्म PDF उपलब्ध होगा।",
+  "pdf_export_error": "आवेदन PDF निर्यात नहीं किया जा सका। कृपया पुनः प्रयास करें।",
   "no_applications_yet": "अभी तक कोई आवेदन दर्ज नहीं हुआ है।",
   "no_applications_sub": "जब आप विधिक सहायता आवेदन जमा करेंगे, वह यहां दिखाई देगा।",
   "applicant_label": "आवेदक",

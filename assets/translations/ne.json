@@ -124,6 +124,7 @@
   "details_pending_badge": "विवरण बाँकी",
   "download_form_pdf": "फारम PDF डाउनलोड गर्नुहोस्",
   "pdf_disabled_details_pending": "SLSA द्वारा बाँकी विवरण संकलन गरिएपछि फारम PDF उपलब्ध हुनेछ।",
+  "pdf_export_error": "आवेदन PDF निर्यात गर्न सकिएन। कृपया पुन: प्रयास गर्नुहोस्।",
   "no_applications_yet": "अहिलेसम्म कुनै आवेदन दर्ता भएको छैन।",
   "no_applications_sub": "तपाईंले कानूनी सहायता आवेदन पेश गरेपछि, त्यो यहाँ देखिनेछ।",
   "applicant_label": "आवेदक",

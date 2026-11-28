@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/services/device_id_service.dart';
+import '../../core/services/pdf_generator_service.dart';
 import '../../core/utils/district_helper.dart';
 import '../../core/utils/phone_utils.dart';
 import '../../data/repositories/application_repository.dart';
@@ -25,6 +27,7 @@ class ApplicationDetailScreen extends StatefulWidget {
   final String? phoneNumber;
   final ApplicationRepository? repository;
   final Future<bool> Function(String phone)? onDialPhone;
+  final Future<void> Function(Uint8List bytes, String filename)? onExportPdf;
 
   const ApplicationDetailScreen({
     super.key,
@@ -34,6 +37,7 @@ class ApplicationDetailScreen extends StatefulWidget {
     this.phoneNumber,
     this.repository,
     this.onDialPhone,
+    this.onExportPdf,
   }) : assert(
          application != null || applicationId != null || trackingNumber != null,
          'Either application, applicationId or trackingNumber must be provided',
@@ -52,6 +56,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
   List<Map<String, dynamic>> _statusHistory = [];
   bool _isLoading = true;
   bool _isLoadingHistory = false;
+  bool _isExportingPdf = false;
   String? _errorMessage;
   RealtimeChannel? _appRealtimeChannel;
   RealtimeChannel? _historyRealtimeChannel;
@@ -914,15 +919,16 @@ For helpline support, dial 15100 (Toll-Free).
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
-                onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text("Application PDF export is ready."),
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.download_rounded, size: 16),
+                onPressed: _isExportingPdf
+                    ? null
+                    : () => _handleDownloadPdf(application),
+                icon: _isExportingPdf
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.download_rounded, size: 16),
                 label: Text(context.tr('download_form_pdf')),
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 12),
@@ -936,6 +942,45 @@ For helpline support, dial 15100 (Toll-Free).
         ],
       ),
     );
+  }
+
+  Future<void> _handleDownloadPdf(LegalAidApplication application) async {
+    if (_isExportingPdf) return;
+    setState(() => _isExportingPdf = true);
+
+    try {
+      final bytes = await PdfGeneratorService.generateApplicationPdf(
+        application,
+      );
+
+      final rawId = application.trackingNumber.isNotEmpty
+          ? application.trackingNumber
+          : (application.id.isNotEmpty ? application.id : 'application');
+      final safeId = rawId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final filename = 'SLSA_Application_$safeId.pdf';
+
+      if (widget.onExportPdf != null) {
+        await widget.onExportPdf!(bytes, filename);
+      } else {
+        await Printing.layoutPdf(
+          onLayout: (_) async => bytes,
+          name: filename,
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.tr('pdf_export_error')),
+          backgroundColor: AppColors.dangerRed,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isExportingPdf = false);
+      }
+    }
   }
 
   // ──────────────────────────────────────────────────────────────────────────
