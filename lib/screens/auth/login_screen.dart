@@ -65,6 +65,16 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  Future<void> _showForgotPasswordDialog() {
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _ForgotPasswordDialog(
+        initialEmail: _emailController.text.trim(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -159,7 +169,23 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                key: const Key('forgot_password_button'),
+                onPressed: _isLoading ? null : _showForgotPasswordDialog,
+                child: Text(
+                  context.tr("forgot_password"),
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.primaryBlue,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
 
             SizedBox(
               width: double.infinity,
@@ -232,6 +258,167 @@ class _LoginScreenState extends State<LoginScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ForgotPasswordDialog extends StatefulWidget {
+  final String initialEmail;
+
+  const _ForgotPasswordDialog({required this.initialEmail});
+
+  @override
+  State<_ForgotPasswordDialog> createState() => _ForgotPasswordDialogState();
+}
+
+class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
+  static final _emailRegex = RegExp(r'^[\w.+-]+@([\w-]+\.)+[a-zA-Z]{2,}$');
+
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _emailController;
+  bool _isSending = false;
+  bool _isSent = false;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _emailController = TextEditingController(text: widget.initialEmail);
+  }
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+
+    setState(() {
+      _isSending = true;
+      _errorText = null;
+    });
+
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final success = await authProvider.sendPasswordResetEmail(
+      _emailController.text.trim(),
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _isSending = false;
+      if (success) {
+        _isSent = true;
+      } else {
+        _errorText = authProvider.errorMessage ??
+            context.tr("forgot_password_error_fallback");
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isSent) {
+      return AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            const Icon(Icons.mark_email_read_rounded, color: AppColors.successGreen, size: 28),
+            const SizedBox(width: 10),
+            Expanded(child: Text(context.tr("forgot_password_sent_title"))),
+          ],
+        ),
+        content: Text(
+          context.tr("forgot_password_sent_body"),
+          style: const TextStyle(fontSize: 14),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.tr("close")),
+          ),
+        ],
+      );
+    }
+
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(context.tr("forgot_password_title")),
+      content: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              context.tr("forgot_password_subtitle"),
+              style: const TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              key: const Key('forgot_password_email_field'),
+              controller: _emailController,
+              enabled: !_isSending,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.done,
+              onFieldSubmitted: (_) => _isSending ? null : _submit(),
+              decoration: InputDecoration(
+                labelText: context.tr("email_address_required"),
+                hintText: context.tr("email_hint"),
+                prefixIcon: const Icon(Icons.email_outlined),
+              ),
+              validator: (value) {
+                final trimmed = value?.trim() ?? '';
+                if (trimmed.isEmpty) {
+                  return context.tr("please_enter_email");
+                }
+                if (!_emailRegex.hasMatch(trimmed)) {
+                  return context.tr("please_enter_valid_email");
+                }
+                return null;
+              },
+            ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _errorText!,
+                style: const TextStyle(
+                  color: AppColors.dangerRed,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const Key('forgot_password_cancel_button'),
+          onPressed: _isSending ? null : () => Navigator.pop(context),
+          child: Text(context.tr("cancel")),
+        ),
+        ElevatedButton(
+          key: const Key('forgot_password_submit_button'),
+          onPressed: _isSending ? null : _submit,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primaryBlue,
+            foregroundColor: Colors.white,
+          ),
+          child: _isSending
+              ? const SizedBox(
+                  height: 18,
+                  width: 18,
+                  child: CircularProgressIndicator(
+                    color: Colors.white,
+                    strokeWidth: 2,
+                  ),
+                )
+              : Text(context.tr("send_reset_link")),
+        ),
+      ],
     );
   }
 }

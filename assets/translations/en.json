@@ -350,5 +350,12 @@
   "home_listen_button": "Listen",
   "home_audio_screen_announcement": "Welcome to Nyaya Saathi, free legal aid. For fastest help, tap the green button to call 15100. Or tap Ask us to call you. Or tap Apply online yourself to fill the form in 10 minutes.",
   "citizen_user": "Citizen",
-  "home_footer_legal_act": "Free Legal Services under Legal Services Authorities Act, 1987"
+  "home_footer_legal_act": "Free Legal Services under Legal Services Authorities Act, 1987",
+  "forgot_password": "Forgot Password?",
+  "forgot_password_title": "Reset Password",
+  "forgot_password_subtitle": "Enter your registered email address and we'll send you a link to reset your password.",
+  "send_reset_link": "Send Reset Link",
+  "forgot_password_sent_title": "Reset Link Sent",
+  "forgot_password_sent_body": "If an account exists for that email, a password-reset link has been sent. Please check your inbox and spam folder.",
+  "forgot_password_error_fallback": "Could not send reset email. Please try again."
 }

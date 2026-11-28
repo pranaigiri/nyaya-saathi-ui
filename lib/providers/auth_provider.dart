@@ -5,7 +5,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/services/notification_service.dart';
 import '../models/profile.dart';
 
+typedef ResetPasswordFn = Future<void> Function(String email);
+
 class AuthProvider extends ChangeNotifier {
+  final ResetPasswordFn? resetPasswordFn;
+
+  AuthProvider({this.resetPasswordFn});
+
   Profile? _profile;
   bool _isLoading = false;
   String? _errorMessage;
@@ -171,6 +177,32 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  /// Send a password-reset email via Supabase Auth.
+  Future<bool> sendPasswordResetEmail(String email) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final resetPassword = resetPasswordFn ??
+          (targetEmail) => Supabase.instance.client.auth.resetPasswordForEmail(targetEmail);
+      await resetPassword(email.trim());
+      _isLoading = false;
+      notifyListeners();
+      return true;
+    } on AuthException catch (e) {
+      _isLoading = false;
+      _errorMessage = _mapAuthError(e);
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _isLoading = false;
+      _errorMessage = 'Unable to connect. Please check your internet connection.';
+      notifyListeners();
+      return false;
+    }
+  }
+
   /// Alias for backward compatibility with older UI calls
   Future<void> loginAsCitizen(String identifier) async {
     // Used if any legacy screen calls loginAsCitizen
@@ -302,7 +334,10 @@ class AuthProvider extends ChangeNotifier {
     if (msg.contains('password') && (msg.contains('least 6') || msg.contains('weak') || msg.contains('short'))) {
       return 'Password should be at least 6 characters long.';
     }
-    if (msg.contains('too many requests') || msg.contains('rate_limit')) {
+    if (msg.contains('invalid email') || msg.contains('unable to validate email')) {
+      return 'Please enter a valid email address.';
+    }
+    if (msg.contains('too many requests') || msg.contains('rate_limit') || msg.contains('rate limit')) {
       return 'Too many attempts. Please wait a moment and try again.';
     }
     return 'Authentication error: ${e.message}';
