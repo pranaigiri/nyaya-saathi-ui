@@ -53,7 +53,7 @@ class _HomeTabState extends State<HomeTab> {
     final announcement = context.tr(
       'home_audio_screen_announcement',
       fallback:
-          'Welcome to Nyaya Saathi, free legal aid. Tap Apply online yourself to fill the form in 10 minutes. Or tap the green button to call 15100. Or tap Ask us to call you.',
+          'Welcome to Nyaya Saathi, free legal aid. Tap Apply online to fill the form in 10 minutes. Or tap the green button to call 15100. Or tap Ask us to call you.',
     );
 
     try {
@@ -476,7 +476,7 @@ class _HomeTabState extends State<HomeTab> {
         ),
         const SizedBox(height: 14),
 
-        // Action: Apply Online Yourself (Sapphire Blue Gradient Button)
+        // Action: Apply online (Sapphire Blue Gradient Button)
         Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
@@ -527,7 +527,7 @@ class _HomeTabState extends State<HomeTab> {
                           Text(
                             context.tr(
                               'home_apply_online_title',
-                              fallback: 'Apply online yourself',
+                              fallback: 'Apply online',
                             ),
                             style: GoogleFonts.outfit(
                               fontSize: 17,

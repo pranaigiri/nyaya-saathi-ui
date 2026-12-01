@@ -7,6 +7,7 @@ import '../citizen/citizen_dashboard_shell.dart';
 import 'login_screen.dart';
 import '../../widgets/bottom_padding.dart';
 import '../../core/utils/phone_number_formatter.dart';
+import '../../core/utils/phone_utils.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../widgets/language_switcher_button.dart';
 
@@ -31,6 +32,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _obscureConfirmPassword = true;
   bool _isLoading = false;
   String? _formError;
+  bool _showDuplicateAccountActions = false;
 
   @override
   void dispose() {
@@ -44,7 +46,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> _handleRegister() async {
-    setState(() => _formError = null);
+    setState(() {
+      _formError = null;
+      _showDuplicateAccountActions = false;
+    });
 
     if (!_formKey.currentState!.validate()) {
       return;
@@ -63,14 +68,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     setState(() => _isLoading = true);
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final normalizedPhone = PhoneUtils.normalize(_phoneController.text);
 
     final result = await authProvider.registerCitizen(
       email: _emailController.text.trim(),
       password: _passwordController.text.trim(),
       fullName: _nameController.text.trim(),
-      phoneNumber: _phoneController.text.replaceAll(' ', '').trim().isNotEmpty
-          ? _phoneController.text.replaceAll(' ', '').trim()
-          : null,
+      phoneNumber: normalizedPhone.isNotEmpty ? normalizedPhone : null,
     );
 
     if (!mounted) return;
@@ -97,6 +101,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
       setState(() {
         _formError = authProvider.errorMessage ?? "Registration failed. Please try again.";
+        _showDuplicateAccountActions = authProvider.hasDuplicateRegistrationError;
       });
     }
   }
@@ -212,27 +217,83 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 // Form Error Alert Banner
                 if (_formError != null) ...[
                   Container(
+                    key: const Key('register_error_banner'),
                     width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                     decoration: BoxDecoration(
                       color: AppColors.dangerRed.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: AppColors.dangerRed.withValues(alpha: 0.4)),
                     ),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(Icons.error_outline_rounded, color: AppColors.dangerRed, size: 20),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            _formError!,
-                            style: const TextStyle(
-                              color: AppColors.dangerRed,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.error_outline_rounded, color: AppColors.dangerRed, size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _formError!,
+                                style: const TextStyle(
+                                  color: AppColors.dangerRed,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
                         ),
+                        if (_showDuplicateAccountActions) ...[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              OutlinedButton.icon(
+                                key: const Key('duplicate_error_sign_in_button'),
+                                onPressed: () {
+                                  Navigator.pushReplacement(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => LoginScreen(
+                                        initialEmail: _emailController.text.trim(),
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.login_rounded, size: 16),
+                                label: Text(context.tr("sign_in")),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppColors.primaryBlue,
+                                  side: const BorderSide(color: AppColors.primaryBlue),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ),
+                              TextButton.icon(
+                                key: const Key('duplicate_error_recover_button'),
+                                onPressed: () {
+                                  Navigator.pushReplacement(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => LoginScreen(
+                                        initialEmail: _emailController.text.trim(),
+                                        openForgotPasswordOnStart: true,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.lock_reset_rounded, size: 16),
+                                label: const Text("Recover Account"),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: AppColors.primaryBlue,
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -294,9 +355,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   ),
                   validator: (value) {
                     if (value != null && value.trim().isNotEmpty) {
-                      final clean = value.replaceAll(RegExp(r'\D'), '');
-                      if (clean.length < 10) {
-                        return context.tr("error_invalid_input");
+                      final result = PhoneUtils.validate(value);
+                      if (!result.isValid) {
+                        return result.reason ?? context.tr("error_invalid_input");
                       }
                     }
                     return null;

@@ -3140,112 +3140,114 @@ For helpline support, dial 15100 (Toll-Free).
                     height: 1.4,
                   ),
                 ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: reasonController,
-                maxLines: 3,
-                onChanged: (_) {
-                  if (validationError != null) {
-                    setDialogState(() => validationError = null);
-                  }
-                },
-                decoration: InputDecoration(
-                  hintText: "Enter reason for withdrawal (required)...",
-                  alignLabelWithHint: true,
-                  errorText: validationError,
+                const SizedBox(height: 14),
+                TextField(
+                  controller: reasonController,
+                  maxLines: 3,
+                  onChanged: (_) {
+                    if (validationError != null) {
+                      setDialogState(() => validationError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    hintText: "Enter reason for withdrawal (required)...",
+                    alignLabelWithHint: true,
+                    errorText: validationError,
+                  ),
                 ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: isSubmitting ? null : () => Navigator.pop(ctx),
+                child: const Text("Cancel"),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.dangerRed,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: isSubmitting
+                    ? null
+                    : () async {
+                        final reason = reasonController.text.trim();
+                        if (reason.isEmpty) {
+                          setDialogState(() {
+                            validationError =
+                                "Please enter a reason for withdrawal";
+                          });
+                          return;
+                        }
+
+                        setDialogState(() {
+                          isSubmitting = true;
+                          validationError = null;
+                        });
+
+                        final targetId = _application!.id;
+                        final appProvider = context
+                            .read<ApplicationProvider?>();
+                        final success = await _repository.withdrawApplication(
+                          targetId,
+                          reason,
+                        );
+
+                        if (ctx.mounted) {
+                          Navigator.pop(ctx);
+                        }
+
+                        if (!context.mounted) return;
+
+                        if (success) {
+                          await _refreshApplicationSilently(targetId);
+                          if (mounted &&
+                              _application != null &&
+                              _application!.statusEnum !=
+                                  ApplicationStatus.withdrawn) {
+                            setState(() {
+                              _application = _application!.copyWith(
+                                status: ApplicationStatus.withdrawn.dbValue,
+                                isWithdrawnByCitizen: true,
+                                withdrawalReason: reason,
+                              );
+                            });
+                          }
+                          if (mounted) {
+                            _fetchStatusHistory(targetId);
+                          }
+                          await appProvider?.refresh();
+                        }
+
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                success
+                                    ? "Application withdrawn successfully."
+                                    : "Failed to withdraw application. Please try again.",
+                              ),
+                              backgroundColor: success
+                                  ? null
+                                  : AppColors.dangerRed,
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                      },
+                child: isSubmitting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text("Confirm Withdrawal"),
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: isSubmitting ? null : () => Navigator.pop(ctx),
-              child: const Text("Cancel"),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.dangerRed,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: isSubmitting
-                  ? null
-                  : () async {
-                      final reason = reasonController.text.trim();
-                      if (reason.isEmpty) {
-                        setDialogState(() {
-                          validationError =
-                              "Please enter a reason for withdrawal";
-                        });
-                        return;
-                      }
-
-                      setDialogState(() {
-                        isSubmitting = true;
-                        validationError = null;
-                      });
-
-                      final targetId = _application!.id;
-                      final appProvider = context.read<ApplicationProvider?>();
-                      final success = await _repository.withdrawApplication(
-                        targetId,
-                        reason,
-                      );
-
-                      if (ctx.mounted) {
-                        Navigator.pop(ctx);
-                      }
-
-                      if (!context.mounted) return;
-
-                      if (success) {
-                        await _refreshApplicationSilently(targetId);
-                        if (mounted &&
-                            _application != null &&
-                            _application!.statusEnum !=
-                                ApplicationStatus.withdrawn) {
-                          setState(() {
-                            _application = _application!.copyWith(
-                              status: ApplicationStatus.withdrawn.dbValue,
-                              isWithdrawnByCitizen: true,
-                              withdrawalReason: reason,
-                            );
-                          });
-                        }
-                        if (mounted) {
-                          _fetchStatusHistory(targetId);
-                        }
-                        await appProvider?.refresh();
-                      }
-
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              success
-                                  ? "Application withdrawn successfully."
-                                  : "Failed to withdraw application. Please try again.",
-                            ),
-                            backgroundColor:
-                                success ? null : AppColors.dangerRed,
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                      }
-                    },
-              child: isSubmitting
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Text("Confirm Withdrawal"),
-            ),
-          ],
-        ),
-      );
+        );
       },
     ).whenComplete(reasonController.dispose);
   }

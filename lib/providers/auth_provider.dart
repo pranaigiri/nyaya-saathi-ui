@@ -2,19 +2,66 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../core/services/device_id_service.dart';
 import '../core/services/notification_service.dart';
+import '../core/utils/phone_utils.dart';
 import '../models/profile.dart';
 
 typedef ResetPasswordFn = Future<void> Function(String email);
+typedef SignUpFn =
+    Future<AuthResponse> Function({
+      required String email,
+      required String password,
+      Map<String, dynamic>? data,
+    });
+typedef CheckSignupEligibilityFn =
+    Future<SignupPrecheckResult> Function({
+      required String email,
+      String? phoneNumber,
+    });
+
+enum SignupPrecheckStatus {
+  eligible,
+  conflict,
+  invalidPhone,
+  rateLimited,
+  networkError,
+  unavailable,
+}
+
+class SignupPrecheckResult {
+  final SignupPrecheckStatus status;
+  final String? message;
+
+  const SignupPrecheckResult({required this.status, this.message});
+}
 
 class AuthProvider extends ChangeNotifier {
-  final ResetPasswordFn? resetPasswordFn;
+  static const String duplicateRegistrationMessage =
+      'Unable to complete registration with these details. If you already have an account, please sign in or recover access to your existing account.';
+  static const String networkErrorMessage =
+      'Unable to connect. Please check your internet connection.';
+  static const String genericAuthErrorMessage =
+      'Unable to complete authentication. Please try again.';
 
-  AuthProvider({this.resetPasswordFn});
+  final ResetPasswordFn? resetPasswordFn;
+  final SignUpFn? signUpFn;
+  final CheckSignupEligibilityFn? checkSignupEligibilityFn;
+  final Future<String> Function()? fetchProfileFn;
+  final VoidCallback? syncNotificationTokenFn;
+
+  AuthProvider({
+    this.resetPasswordFn,
+    this.signUpFn,
+    this.checkSignupEligibilityFn,
+    this.fetchProfileFn,
+    this.syncNotificationTokenFn,
+  });
 
   Profile? _profile;
   bool _isLoading = false;
   String? _errorMessage;
+  bool _hasDuplicateRegistrationError = false;
   StreamSubscription<AuthState>? _authSubscription;
 
   Profile? get profile => _profile;
@@ -22,6 +69,7 @@ class AuthProvider extends ChangeNotifier {
       Supabase.instance.client.auth.currentUser != null && _profile != null;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
+  bool get hasDuplicateRegistrationError => _hasDuplicateRegistrationError;
   String get userName => _profile?.fullName ?? 'Citizen User';
   String get userEmail => _profile?.email ?? currentUser?.email ?? '';
   String get userPhoneOrEmail =>
@@ -90,6 +138,7 @@ class AuthProvider extends ChangeNotifier {
   Future<String> signInWithEmail(String email, String password) async {
     _isLoading = true;
     _errorMessage = null;
+    _hasDuplicateRegistrationError = false;
     notifyListeners();
 
     try {
@@ -99,11 +148,12 @@ class AuthProvider extends ChangeNotifier {
       );
 
       // Fetch and validate profile
-      final result = await _fetchProfile();
+      final result = await (fetchProfileFn ?? _fetchProfile)();
       _isLoading = false;
 
       if (result == 'citizen') {
-        NotificationService.instance.syncTokenWithBackend();
+        (syncNotificationTokenFn ??
+            NotificationService.instance.syncTokenWithBackend)();
       } else if (result == 'non_citizen') {
         _errorMessage =
             'Access denied. Only citizens may use this application.';
@@ -119,8 +169,7 @@ class AuthProvider extends ChangeNotifier {
       return 'error';
     } catch (e) {
       _isLoading = false;
-      _errorMessage =
-          'Unable to connect. Please check your internet connection.';
+      _errorMessage = networkErrorMessage;
       notifyListeners();
       return 'error';
     }
@@ -136,26 +185,88 @@ class AuthProvider extends ChangeNotifier {
   }) async {
     _isLoading = true;
     _errorMessage = null;
+    _hasDuplicateRegistrationError = false;
     notifyListeners();
 
     try {
+      final trimmedEmail = email.trim();
       final data = <String, dynamic>{'full_name': fullName.trim()};
+
+      String? normalizedPhone;
       if (phoneNumber != null && phoneNumber.trim().isNotEmpty) {
-        data['phone_number'] = phoneNumber.trim();
+        final phoneValidation = PhoneUtils.validate(phoneNumber);
+        if (!phoneValidation.isValid || phoneValidation.normalized == null) {
+          _isLoading = false;
+          _errorMessage =
+              phoneValidation.reason ??
+              'Please enter a valid 10-digit mobile number.';
+          notifyListeners();
+          return 'error';
+        }
+        normalizedPhone = phoneValidation.normalized!;
+        data['phone_number'] = normalizedPhone;
+
+        final precheck = await (checkSignupEligibilityFn ??
+            _defaultCheckSignupEligibility)(
+          email: trimmedEmail,
+          phoneNumber: normalizedPhone,
+        );
+
+        if (precheck.status == SignupPrecheckStatus.conflict) {
+          _isLoading = false;
+          _hasDuplicateRegistrationError = true;
+          _errorMessage = duplicateRegistrationMessage;
+          notifyListeners();
+          return 'error';
+        }
+        if (precheck.status == SignupPrecheckStatus.invalidPhone) {
+          _isLoading = false;
+          _errorMessage =
+              precheck.message ?? 'Please enter a valid 10-digit mobile number.';
+          notifyListeners();
+          return 'error';
+        }
+        if (precheck.status == SignupPrecheckStatus.rateLimited) {
+          _isLoading = false;
+          _errorMessage =
+              precheck.message ??
+              'Too many attempts. Please wait a moment and try again.';
+          notifyListeners();
+          return 'error';
+        }
+        if (precheck.status == SignupPrecheckStatus.networkError) {
+          _isLoading = false;
+          _errorMessage = networkErrorMessage;
+          notifyListeners();
+          return 'error';
+        }
       }
 
-      final response = await Supabase.instance.client.auth.signUp(
-        email: email.trim(),
+      final signUp =
+          signUpFn ??
+          ({
+            required String email,
+            required String password,
+            Map<String, dynamic>? data,
+          }) => Supabase.instance.client.auth.signUp(
+            email: email,
+            password: password,
+            data: data,
+          );
+
+      final response = await signUp(
+        email: trimmedEmail,
         password: password.trim(),
         data: data,
       );
 
       if (response.session != null) {
         // User is immediately authenticated
-        final result = await _fetchProfile();
+        final result = await (fetchProfileFn ?? _fetchProfile)();
         _isLoading = false;
         if (result == 'citizen') {
-          NotificationService.instance.syncTokenWithBackend();
+          (syncNotificationTokenFn ??
+              NotificationService.instance.syncTokenWithBackend)();
         }
         notifyListeners();
         return result == 'citizen' ? 'citizen' : 'error';
@@ -178,10 +289,89 @@ class AuthProvider extends ChangeNotifier {
       return 'error';
     } catch (e) {
       _isLoading = false;
-      _errorMessage =
-          'Unable to connect. Please check your internet connection.';
+      _errorMessage = _isNetworkError(e)
+          ? networkErrorMessage
+          : 'Registration could not be completed. Please try again.';
       notifyListeners();
       return 'error';
+    }
+  }
+
+  Future<SignupPrecheckResult> _defaultCheckSignupEligibility({
+    required String email,
+    String? phoneNumber,
+  }) async {
+    try {
+      final deviceId = await DeviceIdService.getDeviceId();
+      final response = await Supabase.instance.client.functions.invoke(
+        'validate-signup',
+        body: {
+          'email': email,
+          'phone_number': ?phoneNumber,
+        },
+        headers: {'x-device-id': deviceId},
+      );
+
+      final data = response.data;
+      if (data is Map<String, dynamic>) {
+        final eligible = data['eligible'];
+        final code = (data['code'] ?? '').toString();
+        final message = data['message']?.toString();
+
+        if (eligible == true) {
+          return const SignupPrecheckResult(
+            status: SignupPrecheckStatus.eligible,
+          );
+        }
+        if (code == 'REGISTRATION_CONFLICT') {
+          return const SignupPrecheckResult(
+            status: SignupPrecheckStatus.conflict,
+          );
+        }
+        if (code == 'INVALID_PHONE') {
+          return SignupPrecheckResult(
+            status: SignupPrecheckStatus.invalidPhone,
+            message: message,
+          );
+        }
+        if (code == 'RATE_LIMITED') {
+          return SignupPrecheckResult(
+            status: SignupPrecheckStatus.rateLimited,
+            message: message,
+          );
+        }
+      }
+
+      return const SignupPrecheckResult(
+        status: SignupPrecheckStatus.unavailable,
+      );
+    } on FunctionException catch (e) {
+      if (e.status == 429) {
+        return const SignupPrecheckResult(
+          status: SignupPrecheckStatus.rateLimited,
+          message: 'Too many attempts. Please wait a moment and try again.',
+        );
+      }
+      if (e.status == 400) {
+        final details = e.details;
+        final msg = details is Map ? details['message']?.toString() : null;
+        return SignupPrecheckResult(
+          status: SignupPrecheckStatus.invalidPhone,
+          message: msg,
+        );
+      }
+      return const SignupPrecheckResult(
+        status: SignupPrecheckStatus.unavailable,
+      );
+    } catch (e) {
+      if (_isNetworkError(e)) {
+        return const SignupPrecheckResult(
+          status: SignupPrecheckStatus.networkError,
+        );
+      }
+      return const SignupPrecheckResult(
+        status: SignupPrecheckStatus.unavailable,
+      );
     }
   }
 
@@ -301,12 +491,16 @@ class AuthProvider extends ChangeNotifier {
     try {
       final updates = <String, dynamic>{};
       if (fullName != null) updates['full_name'] = fullName.trim();
-      if (phoneNumber != null) updates['phone_number'] = phoneNumber.trim();
+      if (phoneNumber != null) {
+        final normalized = PhoneUtils.normalize(phoneNumber);
+        updates['phone_number'] = normalized.isEmpty ? null : normalized;
+      }
       if (email != null) updates['email'] = email.trim();
       if (dob != null) updates['dob'] = dob.trim();
       if (gender != null) updates['gender'] = gender.trim();
-      if (villageOrTown != null)
+      if (villageOrTown != null) {
         updates['village_or_town'] = villageOrTown.trim();
+      }
       if (districtId != null) updates['district_id'] = districtId;
       updates['updated_at'] = DateTime.now().toIso8601String();
 
@@ -328,16 +522,47 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  bool _isNetworkError(Object error) {
+    if (error is TimeoutException) return true;
+    final raw = '${error.runtimeType} $error'.toLowerCase();
+    return raw.contains('socketexception') ||
+        raw.contains('clientexception') ||
+        raw.contains('failed host lookup') ||
+        raw.contains('connection refused') ||
+        raw.contains('connection reset') ||
+        raw.contains('connection closed') ||
+        raw.contains('network is unreachable') ||
+        raw.contains('handshakeexception') ||
+        raw.contains('xmlhttprequest') ||
+        raw.contains('timed out');
+  }
+
   String _mapAuthError(AuthException e) {
     final msg = e.message.toLowerCase();
+    final code = (e.code ?? '').toLowerCase();
+
+    if (_isNetworkError(e) ||
+        msg.contains('network') ||
+        msg.contains('connection')) {
+      return networkErrorMessage;
+    }
+
+    if (code == 'unexpected_failure' ||
+        msg.contains('database error saving new user') ||
+        msg.contains('profiles_phone_number_key') ||
+        msg.contains('23505') ||
+        msg.contains('duplicate key') ||
+        msg.contains('phone number is already associated') ||
+        msg.contains('already registered') ||
+        msg.contains('user already exists') ||
+        msg.contains('email already in use')) {
+      _hasDuplicateRegistrationError = true;
+      return duplicateRegistrationMessage;
+    }
+
     if (msg.contains('invalid login credentials') ||
         msg.contains('invalid_credentials')) {
       return 'Invalid email or password. Please try again.';
-    }
-    if (msg.contains('already registered') ||
-        msg.contains('user already exists') ||
-        msg.contains('email already in use')) {
-      return 'An account with this email already exists. Please sign in instead.';
     }
     if (msg.contains('email not confirmed')) {
       return 'Please confirm your email address first.';
@@ -356,6 +581,15 @@ class AuthProvider extends ChangeNotifier {
         msg.contains('rate_limit') ||
         msg.contains('rate limit')) {
       return 'Too many attempts. Please wait a moment and try again.';
+    }
+    if (msg.contains('{') ||
+        msg.contains('sqlstate') ||
+        msg.contains('postgres') ||
+        msg.contains('database error') ||
+        msg.contains('select ') ||
+        msg.contains('insert ') ||
+        msg.contains('exception')) {
+      return genericAuthErrorMessage;
     }
     return 'Authentication error: ${e.message}';
   }

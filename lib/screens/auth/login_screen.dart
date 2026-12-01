@@ -10,7 +10,14 @@ import '../../core/localization/app_localizations.dart';
 import '../../widgets/language_switcher_button.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final String? initialEmail;
+  final bool openForgotPasswordOnStart;
+
+  const LoginScreen({
+    super.key,
+    this.initialEmail,
+    this.openForgotPasswordOnStart = false,
+  });
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -21,6 +28,21 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isLoading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialEmail != null && widget.initialEmail!.trim().isNotEmpty) {
+      _emailController.text = widget.initialEmail!.trim();
+    }
+    if (widget.openForgotPasswordOnStart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showForgotPasswordDialog();
+        }
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -55,12 +77,10 @@ class _LoginScreenState extends State<LoginScreen> {
         (route) => false,
       );
     } else {
-      final errorMsg = authProvider.errorMessage ?? 'Login failed. Please try again.';
+      final errorMsg =
+          authProvider.errorMessage ?? 'Login failed. Please try again.';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(errorMsg),
-          backgroundColor: AppColors.dangerRed,
-        ),
+        SnackBar(content: Text(errorMsg), backgroundColor: AppColors.dangerRed),
       );
     }
   }
@@ -69,9 +89,8 @@ class _LoginScreenState extends State<LoginScreen> {
     return showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _ForgotPasswordDialog(
-        initialEmail: _emailController.text.trim(),
-      ),
+      builder: (_) =>
+          _ForgotPasswordDialog(initialEmail: _emailController.text.trim()),
     );
   }
 
@@ -86,14 +105,16 @@ class _LoginScreenState extends State<LoginScreen> {
           icon: const Icon(Icons.arrow_back),
           onPressed: () => Navigator.pop(context),
         ),
-        actions: const [
-          LanguageSwitcherButton(),
-          SizedBox(width: 8),
-        ],
+        actions: const [LanguageSwitcherButton(), SizedBox(width: 8)],
       ),
       body: SingleChildScrollView(
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: EdgeInsets.fromLTRB(24, 24, 24, BottomPadding.of(context, minimum: 24)),
+        padding: EdgeInsets.fromLTRB(
+          24,
+          24,
+          24,
+          BottomPadding.of(context, minimum: 24),
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -130,14 +151,20 @@ class _LoginScreenState extends State<LoginScreen> {
             Center(
               child: Text(
                 context.tr("welcome_to_nyaya_saathi"),
-                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
             const SizedBox(height: 4),
             Center(
               child: Text(
                 context.tr("sign_in_sub"),
-                style: const TextStyle(fontSize: 13, color: AppColors.textSecondaryLight),
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: AppColors.textSecondaryLight,
+                ),
               ),
             ),
             const SizedBox(height: 28),
@@ -164,8 +191,11 @@ class _LoginScreenState extends State<LoginScreen> {
                 hintText: context.tr("password_hint"),
                 prefixIcon: const Icon(Icons.lock_outline),
                 suffixIcon: IconButton(
-                  icon: Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility),
-                  onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                  icon: Icon(
+                    _obscurePassword ? Icons.visibility_off : Icons.visibility,
+                  ),
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
                 ),
               ),
             ),
@@ -200,12 +230,27 @@ class _LoginScreenState extends State<LoginScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primaryBlue,
                   foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                   elevation: 2,
                 ),
                 child: _isLoading
-                    ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                    : Text(context.tr("sign_in"), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : Text(
+                        context.tr("sign_in"),
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
               ),
             ),
 
@@ -221,14 +266,18 @@ class _LoginScreenState extends State<LoginScreen> {
                     context.tr("dont_have_account"),
                     style: TextStyle(
                       fontSize: 14,
-                      color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
+                      color: isDark
+                          ? AppColors.textSecondaryDark
+                          : AppColors.textSecondaryLight,
                     ),
                   ),
                   TextButton(
                     onPressed: () {
                       Navigator.pushReplacement(
                         context,
-                        MaterialPageRoute(builder: (_) => const RegisterScreen()),
+                        MaterialPageRoute(
+                          builder: (_) => const RegisterScreen(),
+                        ),
                       );
                     },
                     child: Text(
@@ -313,7 +362,8 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
       if (success) {
         _isSent = true;
       } else {
-        _errorText = authProvider.errorMessage ??
+        _errorText =
+            authProvider.errorMessage ??
             context.tr("forgot_password_error_fallback");
       }
     });
@@ -326,7 +376,11 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
-            const Icon(Icons.mark_email_read_rounded, color: AppColors.successGreen, size: 28),
+            const Icon(
+              Icons.mark_email_read_rounded,
+              color: AppColors.successGreen,
+              size: 28,
+            ),
             const SizedBox(width: 10),
             Expanded(child: Text(context.tr("forgot_password_sent_title"))),
           ],
@@ -422,4 +476,3 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
     );
   }
 }
-

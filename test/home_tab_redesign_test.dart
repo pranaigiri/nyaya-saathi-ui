@@ -12,7 +12,9 @@ import 'package:nyaya_saathi/models/legal_aid_application.dart';
 
 class FakeApplicationRepository extends ApplicationRepository {
   @override
-  Future<List<LegalAidApplication>> getMyApplications({String? applicantId}) async => [];
+  Future<List<LegalAidApplication>> getMyApplications({
+    String? applicantId,
+  }) async => [];
 }
 
 Widget createTestHomeTab({
@@ -38,9 +40,7 @@ Widget createTestHomeTab({
             appProvider ?? ApplicationProvider(FakeApplicationRepository()),
       ),
     ],
-    child: const MaterialApp(
-      home: Scaffold(body: HomeTab()),
-    ),
+    child: const MaterialApp(home: Scaffold(body: HomeTab())),
   );
 }
 
@@ -64,7 +64,7 @@ void main() {
 
       // Section 1: Fill the form yourself
       expect(find.text('Fill the form yourself'), findsOneWidget);
-      expect(find.text('Apply online yourself'), findsOneWidget);
+      expect(find.text('Apply online'), findsOneWidget);
 
       // Section 2: Talk to an officer
       expect(find.text('Talk to an officer'), findsOneWidget);
@@ -81,10 +81,7 @@ void main() {
       expect(find.text('Check my application'), findsOneWidget);
 
       // Institutional footer
-      expect(
-        find.text('Sikkim State Legal Services Authority'),
-        findsWidgets,
-      );
+      expect(find.text('Sikkim State Legal Services Authority'), findsWidgets);
     });
 
     testWidgets('verifies section hierarchy: 1 then 2 then 3 then 4', (
@@ -93,13 +90,16 @@ void main() {
       await tester.pumpWidget(createTestHomeTab());
       await tester.pumpAndSettle();
 
-      final fillFormY =
-          tester.getTopLeft(find.text('Fill the form yourself')).dy;
-      final talkOfficerY =
-          tester.getTopLeft(find.text('Talk to an officer')).dy;
+      final fillFormY = tester
+          .getTopLeft(find.text('Fill the form yourself'))
+          .dy;
+      final talkOfficerY = tester
+          .getTopLeft(find.text('Talk to an officer'))
+          .dy;
       final notSureY = tester.getTopLeft(find.text('Not sure?')).dy;
-      final alreadyAppliedY =
-          tester.getTopLeft(find.text('Already applied?')).dy;
+      final alreadyAppliedY = tester
+          .getTopLeft(find.text('Already applied?'))
+          .dy;
 
       expect(fillFormY, lessThan(talkOfficerY));
       expect(talkOfficerY, lessThan(notSureY));

@@ -63,8 +63,8 @@ void main() {
       // Action 2: Ask us to call you (Callback)
       expect(find.text('Ask us to call you'), findsOneWidget);
 
-      // Action 3: Apply online yourself (5-step form)
-      expect(find.text('Apply online yourself'), findsOneWidget);
+      // Action 3: Apply online (5-step form)
+      expect(find.text('Apply online'), findsOneWidget);
 
       // Action 4: Do I qualify? (Eligibility)
       expect(find.text('Do I qualify?'), findsOneWidget);
@@ -83,15 +83,17 @@ void main() {
         await tester.pumpWidget(createTestHomeScreen());
         await tester.pumpAndSettle();
 
-        final fillFormY =
-            tester.getTopLeft(find.text('Apply online yourself')).dy;
-        final callHelpY =
-            tester.getTopLeft(find.text('Call for free legal help')).dy;
-        final askCallbackY =
-            tester.getTopLeft(find.text('Ask us to call you')).dy;
+        final fillFormY = tester.getTopLeft(find.text('Apply online')).dy;
+        final callHelpY = tester
+            .getTopLeft(find.text('Call for free legal help'))
+            .dy;
+        final askCallbackY = tester
+            .getTopLeft(find.text('Ask us to call you'))
+            .dy;
         final doIQualifyY = tester.getTopLeft(find.text('Do I qualify?')).dy;
-        final checkAppY =
-            tester.getTopLeft(find.text('Check my application')).dy;
+        final checkAppY = tester
+            .getTopLeft(find.text('Check my application'))
+            .dy;
         final registerY = tester.getTopLeft(find.text('Register')).dy;
 
         // 1st: 5-step form fill section
@@ -174,20 +176,21 @@ void main() {
       );
     });
 
-    testWidgets('renders reassurance badges and excludes Government of Sikkim tag', (
-      tester,
-    ) async {
-      await tester.pumpWidget(createTestHomeScreen());
-      await tester.pumpAndSettle();
+    testWidgets(
+      'renders reassurance badges and excludes Government of Sikkim tag',
+      (tester) async {
+        await tester.pumpWidget(createTestHomeScreen());
+        await tester.pumpAndSettle();
 
-      expect(find.textContaining('Government of Sikkim'), findsNothing);
-      expect(find.text('Free service • No fee'), findsOneWidget);
-      expect(find.text('5 short steps • No account needed'), findsOneWidget);
-      expect(
-        find.text('Create an account to see all your cases'),
-        findsOneWidget,
-      );
-    });
+        expect(find.textContaining('Government of Sikkim'), findsNothing);
+        expect(find.text('Free service • No fee'), findsOneWidget);
+        expect(find.text('5 short steps • No account needed'), findsOneWidget);
+        expect(
+          find.text('Create an account to see all your cases'),
+          findsOneWidget,
+        );
+      },
+    );
 
     testWidgets('shows language selection dialog on first launch', (
       tester,

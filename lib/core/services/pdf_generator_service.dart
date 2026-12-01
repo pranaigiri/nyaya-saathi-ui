@@ -7,7 +7,9 @@ import '../../models/legal_aid_application.dart';
 import '../utils/district_helper.dart';
 
 class PdfGeneratorService {
-  static Future<Uint8List> generateA4FormPdf(DraftApplicationModel draft) async {
+  static Future<Uint8List> generateA4FormPdf(
+    DraftApplicationModel draft,
+  ) async {
     final pdf = pw.Document();
     final formCode = _determineFormCode(draft.categoryCode, draft.caseTypeCode);
 
@@ -35,19 +37,25 @@ class PdfGeneratorService {
               _buildRow("Address / Town:", draft.villageTown),
               _buildRow("District:", draft.districtName),
               _buildRow("Phone Number:", draft.phone),
-              _buildRow("Email Address:", draft.email.isNotEmpty ? draft.email : 'N/A'),
+              _buildRow(
+                "Email Address:",
+                draft.email.isNotEmpty ? draft.email : 'N/A',
+              ),
               pw.SizedBox(height: 10),
 
               // Section 3: Case & Grievance
               _buildSectionTitle("3. CASE & GRIEVANCE DETAILS"),
               _buildRow("Case Type:", draft.caseTypeName ?? 'N/A'),
               _buildRow("Summary of Case:", draft.summaryOfGrievance),
-              if (draft.reliefSought.isNotEmpty) _buildRow("Relief Sought:", draft.reliefSought),
+              if (draft.reliefSought.isNotEmpty)
+                _buildRow("Relief Sought:", draft.reliefSought),
               pw.SizedBox(height: 10),
 
               // Section 4: Documents Attached
               _buildSectionTitle("5. ATTACHED DOCUMENTS"),
-              ...draft.documentStoragePaths.keys.map((code) => pw.Bullet(text: "Verified Document Upload: $code")),
+              ...draft.documentStoragePaths.keys.map(
+                (code) => pw.Bullet(text: "Verified Document Upload: $code"),
+              ),
               pw.SizedBox(height: 20),
 
               _buildDeclarationBox(DateTime.now().toString().split(' ')[0]),
@@ -139,10 +147,7 @@ class PdfGeneratorService {
           ),
           if (application.assignedAdvocateName != null &&
               application.assignedAdvocateName!.isNotEmpty)
-            _buildRow(
-              "Assigned Advocate:",
-              application.assignedAdvocateName!,
-            ),
+            _buildRow("Assigned Advocate:", application.assignedAdvocateName!),
           pw.SizedBox(height: 20),
 
           _buildDeclarationBox(submissionDate),
@@ -204,10 +209,16 @@ class PdfGeneratorService {
           pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
-              pw.Text("Date: $dateLabel", style: const pw.TextStyle(fontSize: 9)),
+              pw.Text(
+                "Date: $dateLabel",
+                style: const pw.TextStyle(fontSize: 9),
+              ),
               pw.Text(
                 "Signature / Thumb Impression of Applicant",
-                style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+                style: pw.TextStyle(
+                  fontSize: 9,
+                  fontWeight: pw.FontWeight.bold,
+                ),
               ),
             ],
           ),
@@ -235,7 +246,14 @@ class PdfGeneratorService {
   static pw.Widget _buildSectionTitle(String title) {
     return pw.Container(
       margin: const pw.EdgeInsets.only(bottom: 6),
-      child: pw.Text(title, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900)),
+      child: pw.Text(
+        title,
+        style: pw.TextStyle(
+          fontSize: 11,
+          fontWeight: pw.FontWeight.bold,
+          color: PdfColors.blue900,
+        ),
+      ),
     );
   }
 
@@ -245,8 +263,19 @@ class PdfGeneratorService {
       child: pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          pw.SizedBox(width: 140, child: pw.Text(label, style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold))),
-          pw.Expanded(child: pw.Text(value.isNotEmpty ? value : 'N/A', style: const pw.TextStyle(fontSize: 9))),
+          pw.SizedBox(
+            width: 140,
+            child: pw.Text(
+              label,
+              style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+            ),
+          ),
+          pw.Expanded(
+            child: pw.Text(
+              value.isNotEmpty ? value : 'N/A',
+              style: const pw.TextStyle(fontSize: 9),
+            ),
+          ),
         ],
       ),
     );
