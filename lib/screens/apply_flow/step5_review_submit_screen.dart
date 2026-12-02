@@ -8,6 +8,8 @@ import 'application_success_screen.dart';
 import '../../widgets/bottom_padding.dart';
 import '../../core/utils/number_extensions.dart';
 import '../../data/repositories/application_repository.dart';
+import '../../models/document_master.dart';
+import '../../models/supporting_document.dart';
 import '../../widgets/rate_limit_dialog.dart';
 
 class Step5ReviewSubmitScreen extends StatefulWidget {
@@ -38,6 +40,15 @@ class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
         Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(builder: (_) => ApplicationSuccessScreen(applicationNumber: appNum)),
           (route) => false,
+        );
+      }
+    } on DocumentUploadException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.message),
+            backgroundColor: AppColors.dangerRed,
+          ),
         );
       }
     } catch (e, stack) {
@@ -158,13 +169,15 @@ class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
               ),
               const SizedBox(height: 16),
 
-              // Section 4: Uploaded Documents Summary
+              // Section 4: Supporting Documents Summary & Upload Progress
               _buildSectionCard(
                 context: context,
-                title: "Uploaded Documents (${draft.documentStoragePaths.length.humanizedCount()} Attached)",
+                title:
+                    "Supporting Documents (${(draft.supportingDocuments.isNotEmpty ? draft.supportingDocuments.length : draft.documentStoragePaths.length).humanizedCount()} Attached)",
                 icon: Icons.folder_open_outlined,
                 children: [
-                  if (draft.documentStoragePaths.isEmpty)
+                  if (draft.supportingDocuments.isEmpty &&
+                      draft.documentStoragePaths.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 4),
                       child: Text(
@@ -172,6 +185,19 @@ class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
                         style: TextStyle(fontSize: 13, color: AppColors.textSecondaryLight, fontStyle: FontStyle.italic),
                       ),
                     )
+                  else if (draft.supportingDocuments.isNotEmpty)
+                    ...draft.supportingDocuments.map((doc) {
+                      final label = _resolveDocumentLabel(doc.documentCode, docs);
+                      final uploadState = draftProvider.uploadStateFor(doc.id);
+                      return _buildSupportingDocumentTile(
+                        doc: doc,
+                        label: label,
+                        uploadState: uploadState,
+                        onRetry: _isSubmitting
+                            ? null
+                            : () => draftProvider.retryDocumentUpload(doc.id),
+                      );
+                    })
                   else if (docs.isNotEmpty)
                     ...docs.map((doc) {
                       final isUploaded = draft.documentStoragePaths.containsKey(doc.documentCode);
@@ -318,6 +344,141 @@ class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
                 ),
               ],
             ),
+    );
+  }
+
+  String _resolveDocumentLabel(String docCode, List<DocumentMaster> docs) {
+    if (docCode == DraftProvider.otherDocumentCode) {
+      return 'Other Supporting Document';
+    }
+    for (final d in docs) {
+      if (d.documentCode == docCode) return d.documentName;
+    }
+    return docCode;
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  Widget _buildSupportingDocumentTile({
+    required SupportingDocument doc,
+    required String label,
+    required DocumentUploadState uploadState,
+    VoidCallback? onRetry,
+  }) {
+    final status = uploadState.status;
+    final (IconData icon, Color color, String badgeLabel) = switch (status) {
+      DocumentUploadStatus.uploaded => (
+          Icons.check_circle,
+          AppColors.successGreen,
+          'Uploaded ✓',
+        ),
+      DocumentUploadStatus.failed => (
+          Icons.error_outline,
+          AppColors.dangerRed,
+          'Failed',
+        ),
+      DocumentUploadStatus.uploading => (
+          Icons.cloud_upload_outlined,
+          AppColors.primaryBlue,
+          '${(uploadState.progress * 100).round()}%',
+        ),
+      DocumentUploadStatus.pending => (
+          Icons.insert_drive_file_outlined,
+          AppColors.accentGold,
+          'Ready',
+        ),
+    };
+    final iconColor = status == DocumentUploadStatus.pending
+        ? AppColors.textSecondaryLight
+        : color;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: iconColor, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      doc.fileName,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      '$label • ${_formatBytes(doc.fileSizeInBytes)}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textSecondaryLight,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (status == DocumentUploadStatus.failed)
+                TextButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: const Text('Retry'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.dangerRed,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    badgeLabel,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: color,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (status == DocumentUploadStatus.uploading) ...[
+            const SizedBox(height: 6),
+            LinearProgressIndicator(
+              value: uploadState.progress > 0 ? uploadState.progress : null,
+              minHeight: 4,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ],
+          if (status == DocumentUploadStatus.failed &&
+              uploadState.errorMessage != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              uploadState.errorMessage!,
+              style: const TextStyle(fontSize: 11, color: AppColors.dangerRed),
+            ),
+          ],
+        ],
+      ),
     );
   }
 

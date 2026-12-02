@@ -8,6 +8,13 @@ import { checkRateLimit, logAttempt, extractClientIp } from "../_shared/rate_lim
 import { verifyAppCheckToken } from "../_shared/app_check.ts";
 import { generateCaptchaChallenge, verifyCaptchaSolution } from "../_shared/captcha.ts";
 
+interface DocumentLinkInput {
+  document_code: string;
+  file_url: string;
+  file_name: string;
+  file_size_in_bytes: number | null;
+}
+
 interface SubmitRequestBody {
   mode?: "QUICK_CALLBACK" | "FULL";
   phone?: unknown;
@@ -15,12 +22,76 @@ interface SubmitRequestBody {
   district_id?: string | null;
   note?: unknown;
   full_payload?: Record<string, unknown>;
+  documents?: unknown;
   device_id?: unknown;
   honeypot?: unknown;
   client_elapsed_ms?: unknown;
   app_check_token?: unknown;
   captcha_token?: unknown;
   captcha_solution?: unknown;
+}
+
+const DRAFT_STORAGE_PATH_REGEX =
+  /^draft-uploads\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.(jpg|jpeg|png|pdf)$/;
+const MAX_DOCUMENTS_PER_APPLICATION = 5;
+const MAX_DOCUMENT_SIZE_BYTES = 5 * 1024 * 1024;
+
+function validateDocumentLinks(
+  rawDocs: unknown
+): { valid: true; documents: DocumentLinkInput[] } | { valid: false; reason: string } {
+  if (rawDocs === undefined || rawDocs === null) {
+    return { valid: true, documents: [] };
+  }
+  if (!Array.isArray(rawDocs)) {
+    return { valid: false, reason: "documents must be an array" };
+  }
+  if (rawDocs.length > MAX_DOCUMENTS_PER_APPLICATION) {
+    return { valid: false, reason: "Too many supporting documents" };
+  }
+
+  const normalized: DocumentLinkInput[] = [];
+  for (const item of rawDocs) {
+    if (!item || typeof item !== "object") {
+      return { valid: false, reason: "Invalid document entry" };
+    }
+    const record = item as Record<string, unknown>;
+    const docCode =
+      typeof record.document_code === "string" && record.document_code.trim().length > 0
+        ? record.document_code.trim()
+        : "OTHER";
+    const fileUrl = typeof record.file_url === "string" ? record.file_url.trim() : "";
+    const fileName = typeof record.file_name === "string" ? record.file_name.trim() : "";
+    const rawSize = record.file_size_in_bytes;
+
+    if (!DRAFT_STORAGE_PATH_REGEX.test(fileUrl)) {
+      return { valid: false, reason: "Invalid document storage path" };
+    }
+    if (fileName.length === 0 || fileName.length > 255) {
+      return { valid: false, reason: "Invalid document file name" };
+    }
+
+    let fileSize: number | null = null;
+    if (rawSize !== undefined && rawSize !== null) {
+      if (
+        typeof rawSize !== "number" ||
+        !Number.isFinite(rawSize) ||
+        rawSize <= 0 ||
+        rawSize > MAX_DOCUMENT_SIZE_BYTES
+      ) {
+        return { valid: false, reason: "Invalid document file size" };
+      }
+      fileSize = Math.trunc(rawSize);
+    }
+
+    normalized.push({
+      document_code: docCode,
+      file_url: fileUrl,
+      file_name: fileName,
+      file_size_in_bytes: fileSize,
+    });
+  }
+
+  return { valid: true, documents: normalized };
 }
 
 function errorResponse(code: "INVALID_INPUT" | "RATE_LIMITED" | "TRY_AGAIN" | "CAPTCHA_REQUIRED", status = 400) {
@@ -350,6 +421,19 @@ Deno.serve(async (req: Request) => {
       });
     } else {
       // FULL mode
+      const docsCheck = validateDocumentLinks(body.documents);
+      if (!docsCheck.valid) {
+        await logAttempt(supabase, {
+          action: actionName,
+          phoneHash,
+          deviceHash,
+          ipHash,
+          outcome: "REJECTED",
+          reason: docsCheck.reason,
+        });
+        return errorResponse("INVALID_INPUT");
+      }
+
       const fullPayload = body.full_payload ?? {};
       fullPayload.applicant_phone_number = cleanPhone;
       if (applicantId) {
@@ -358,6 +442,7 @@ Deno.serve(async (req: Request) => {
 
       const { data, error } = await supabase.rpc("submit_legal_aid_application", {
         p_application: fullPayload,
+        p_documents: docsCheck.documents,
       });
 
       if (error || !data) {

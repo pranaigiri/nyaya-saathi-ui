@@ -22,6 +22,15 @@ class DocumentLimitException implements Exception {
   String toString() => message;
 }
 
+/// Thrown when one or more Supporting Documents fail to upload during Submit.
+class DocumentUploadException implements Exception {
+  final String message;
+  const DocumentUploadException(this.message);
+
+  @override
+  String toString() => message;
+}
+
 class DraftProvider extends ChangeNotifier {
   DraftApplicationModel? _draft;
   List<DocumentMaster> _requiredDocuments = [];
@@ -30,6 +39,7 @@ class DraftProvider extends ChangeNotifier {
   final ApplicationRepository _appRepo;
   final LocalDocumentStore _documentStore;
   final DocumentProcessorService _documentProcessor;
+  final Map<String, DocumentUploadState> _uploadStates = {};
 
   DraftProvider({
     ApplicationRepository? appRepo,
@@ -47,6 +57,36 @@ class DraftProvider extends ChangeNotifier {
   bool get isLoading => _isLoading;
   int get supportingDocumentCount => _draft?.supportingDocuments.length ?? 0;
   bool get isDocumentCapReached => supportingDocumentCount >= maxSupportingDocuments;
+  Map<String, DocumentUploadState> get uploadStates =>
+      Map.unmodifiable(_uploadStates);
+
+  SupportingDocument? _findSupportingDocument(String documentId) {
+    final docs = _draft?.supportingDocuments;
+    if (docs == null) return null;
+    for (final doc in docs) {
+      if (doc.id == documentId) return doc;
+    }
+    return null;
+  }
+
+  DocumentUploadState uploadStateFor(String documentId) {
+    final doc = _findSupportingDocument(documentId);
+    if (doc != null && doc.isUploaded) {
+      return const DocumentUploadState(
+        status: DocumentUploadStatus.uploaded,
+        progress: 1.0,
+      );
+    }
+    return _uploadStates[documentId] ?? const DocumentUploadState();
+  }
+
+  bool get hasFailedUploads {
+    final docs = _draft?.supportingDocuments;
+    if (docs == null || docs.isEmpty) return false;
+    return docs.any(
+      (doc) => uploadStateFor(doc.id).status == DocumentUploadStatus.failed,
+    );
+  }
 
   List<SupportingDocument> documentsForCode(String docCode) {
     final docs = _draft?.supportingDocuments;
@@ -106,6 +146,7 @@ class DraftProvider extends ChangeNotifier {
     await _clearDraftFilesAndPrefs();
     _draft = await HiveDraftService.createOrGetDraft();
     _requiredDocuments = [];
+    _uploadStates.clear();
 
     if (profile != null) {
       _draft!.fullName = profile.fullName;
@@ -133,6 +174,7 @@ class DraftProvider extends ChangeNotifier {
     await _clearDraftFilesAndPrefs();
     _draft = null;
     _requiredDocuments = [];
+    _uploadStates.clear();
 
     _isLoading = false;
     notifyListeners();
@@ -312,8 +354,96 @@ class DraftProvider extends ChangeNotifier {
     }
   }
 
+  Future<bool> _uploadSingleDocument(SupportingDocument doc) async {
+    if (_draft == null) return false;
+    if (doc.isUploaded) {
+      _uploadStates[doc.id] = const DocumentUploadState(
+        status: DocumentUploadStatus.uploaded,
+        progress: 1.0,
+      );
+      return true;
+    }
+
+    final bytes = await _documentStore.readFile(doc.localFilePath);
+    if (bytes == null) {
+      _uploadStates[doc.id] = const DocumentUploadState(
+        status: DocumentUploadStatus.failed,
+        progress: 0.0,
+        errorMessage: 'Local file missing. Please re-attach this document.',
+      );
+      notifyListeners();
+      return false;
+    }
+
+    _uploadStates[doc.id] = const DocumentUploadState(
+      status: DocumentUploadStatus.uploading,
+      progress: 0.1,
+    );
+    notifyListeners();
+
+    try {
+      final remotePath = await _appRepo.uploadSupportingDocument(
+        draftUuid: _draft!.draftUuid,
+        document: doc,
+        bytes: bytes,
+        onProgress: (progress) {
+          _uploadStates[doc.id] = DocumentUploadState(
+            status: DocumentUploadStatus.uploading,
+            progress: progress.clamp(0.0, 0.99),
+          );
+          notifyListeners();
+        },
+      );
+
+      final idx = _draft!.supportingDocuments.indexWhere((d) => d.id == doc.id);
+      if (idx != -1) {
+        _draft!.supportingDocuments[idx] =
+            _draft!.supportingDocuments[idx].copyWith(
+              remoteStoragePath: remotePath,
+            );
+      }
+      _draft!.documentStoragePaths[doc.documentCode] = remotePath;
+      await HiveDraftService.saveDraft(_draft!);
+
+      _uploadStates[doc.id] = const DocumentUploadState(
+        status: DocumentUploadStatus.uploaded,
+        progress: 1.0,
+      );
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _uploadStates[doc.id] = DocumentUploadState(
+        status: DocumentUploadStatus.failed,
+        progress: 0.0,
+        errorMessage: e.toString().replaceAll('Exception: ', ''),
+      );
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Retry uploading a single failed Supporting Document inline without losing draft state.
+  Future<bool> retryDocumentUpload(String documentId) async {
+    if (_draft == null) return false;
+    final doc = _findSupportingDocument(documentId);
+    if (doc == null) return false;
+    return _uploadSingleDocument(doc);
+  }
+
   Future<String> submitFinalApplication({String? loggedInCitizenId, int? clientElapsedMs}) async {
     if (_draft == null) throw Exception("No active draft found");
+
+    final pendingDocs = List<SupportingDocument>.from(_draft!.supportingDocuments);
+    for (final doc in pendingDocs) {
+      await _uploadSingleDocument(doc);
+    }
+
+    final anyFailed = _draft!.supportingDocuments.any((d) => !d.isUploaded);
+    if (anyFailed) {
+      throw const DocumentUploadException(
+        'Some supporting documents failed to upload. Please retry failed files.',
+      );
+    }
 
     final app = await _appRepo.submitApplication(
       _draft!,
@@ -325,6 +455,7 @@ class DraftProvider extends ChangeNotifier {
     await _clearDraftFilesAndPrefs();
     _draft = null;
     _requiredDocuments = [];
+    _uploadStates.clear();
     notifyListeners();
     return trackingNo;
   }

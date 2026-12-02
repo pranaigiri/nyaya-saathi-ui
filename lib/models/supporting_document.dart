@@ -19,6 +19,39 @@ class SupportingDocument {
   });
 
   bool get isPdf => mimeType == 'application/pdf';
+  bool get isUploaded =>
+      remoteStoragePath != null && remoteStoragePath!.isNotEmpty;
+
+  String get fileExtension {
+    if (mimeType == 'application/pdf') return 'pdf';
+    if (mimeType == 'image/png') return 'png';
+    if (mimeType == 'image/jpeg') return 'jpg';
+    final dot = fileName.lastIndexOf('.');
+    if (dot != -1 && dot < fileName.length - 1) {
+      return fileName.substring(dot + 1).toLowerCase();
+    }
+    return 'jpg';
+  }
+
+  SupportingDocument copyWith({
+    String? id,
+    String? documentCode,
+    String? fileName,
+    String? mimeType,
+    int? fileSizeInBytes,
+    String? localFilePath,
+    String? remoteStoragePath,
+  }) {
+    return SupportingDocument(
+      id: id ?? this.id,
+      documentCode: documentCode ?? this.documentCode,
+      fileName: fileName ?? this.fileName,
+      mimeType: mimeType ?? this.mimeType,
+      fileSizeInBytes: fileSizeInBytes ?? this.fileSizeInBytes,
+      localFilePath: localFilePath ?? this.localFilePath,
+      remoteStoragePath: remoteStoragePath ?? this.remoteStoragePath,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -41,4 +74,20 @@ class SupportingDocument {
       remoteStoragePath: json['remoteStoragePath']?.toString(),
     );
   }
+}
+
+/// Upload lifecycle status for a locally cached Supporting Document during submission.
+enum DocumentUploadStatus { pending, uploading, uploaded, failed }
+
+/// Per-file upload progress and error state tracked during Step 5 submission.
+class DocumentUploadState {
+  final DocumentUploadStatus status;
+  final double progress;
+  final String? errorMessage;
+
+  const DocumentUploadState({
+    this.status = DocumentUploadStatus.pending,
+    this.progress = 0.0,
+    this.errorMessage,
+  });
 }

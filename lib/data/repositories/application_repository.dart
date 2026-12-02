@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/advocate.dart';
 import '../../models/legal_aid_application.dart';
 import '../../models/draft_application_model.dart';
+import '../../models/supporting_document.dart';
 import '../../core/utils/tracking_number_formatter.dart';
 import '../../core/utils/phone_utils.dart';
 import '../../core/services/device_id_service.dart';
@@ -52,17 +53,77 @@ class ApplicationRepository {
   static const String _applicationSelectFields =
       '*, legal_aid_category(category_name), case_type_master(case_type_name), advocate_master:assigned_advocate_id(*), applicant_district:applicant_district_id(district_name), current_district:current_district_id(district_name)';
 
+  /// Build normalized document payloads from uploaded Supporting Documents.
+  List<Map<String, dynamic>> buildDocumentPayloads(DraftApplicationModel draft) {
+    final uploadedDocs = draft.supportingDocuments
+        .where((doc) => doc.isUploaded)
+        .map(
+          (doc) => <String, dynamic>{
+            'document_code': doc.documentCode,
+            'file_url': doc.remoteStoragePath!,
+            'file_name': doc.fileName,
+            'file_size_in_bytes': doc.fileSizeInBytes,
+          },
+        )
+        .toList();
+    if (uploadedDocs.isNotEmpty) {
+      return uploadedDocs;
+    }
+    return [
+      for (final entry in draft.documentStoragePaths.entries)
+        <String, dynamic>{
+          'document_code': entry.key,
+          'file_url': entry.value,
+          'file_name': '${entry.key}.jpg',
+          'file_size_in_bytes': null,
+        },
+    ];
+  }
+
+  /// Invoke the atomic `submit_legal_aid_application` RPC for authenticated submissions.
+  Future<Map<String, dynamic>> invokeSubmitRpc({
+    required Map<String, dynamic> application,
+    required List<Map<String, dynamic>> documents,
+  }) async {
+    final res = await _client.rpc(
+      'submit_legal_aid_application',
+      params: {
+        'p_application': application,
+        'p_documents': documents,
+      },
+    );
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  /// Invoke the `submit-application` Edge Function for guest submissions.
+  Future<dynamic> invokeSubmitEdgeFunction({
+    required Map<String, dynamic> body,
+  }) async {
+    final res = await _client.functions.invoke('submit-application', body: body);
+    return res.data;
+  }
+
   /// Submit a new legal aid application from a draft.
   ///
-  /// For logged-in users, directly inserts to `legal_aid_application`.
+  /// For logged-in users, atomically inserts application and documents via RPC.
   /// For guest (unauthenticated) users, invokes the `submit-application` Edge Function (mode FULL).
   Future<LegalAidApplication> submitApplication(
     DraftApplicationModel draft, {
     String? applicantId,
     String? deviceId,
     int? clientElapsedMs,
+    bool forceGuest = false,
   }) async {
-    final effectiveApplicantId = applicantId ?? _client.auth.currentUser?.id;
+    final String? effectiveApplicantId;
+    if (forceGuest) {
+      effectiveApplicantId = null;
+    } else if (applicantId != null && applicantId.isNotEmpty) {
+      effectiveApplicantId = applicantId;
+    } else {
+      effectiveApplicantId = _client.auth.currentUser?.id;
+    }
+
+    final documentPayloads = buildDocumentPayloads(draft);
 
     final insertData = <String, dynamic>{
       if (effectiveApplicantId != null && effectiveApplicantId.isNotEmpty)
@@ -107,22 +168,20 @@ class ApplicationRepository {
             deviceId ?? await DeviceIdService.getDeviceId();
         final elapsed = clientElapsedMs ?? 20000;
 
-        final res = await _client.functions.invoke(
-          'submit-application',
+        final data = await invokeSubmitEdgeFunction(
           body: {
             'mode': 'FULL',
             'phone': PhoneUtils.normalize(draft.phone),
             'full_payload': insertData,
+            if (documentPayloads.isNotEmpty) 'documents': documentPayloads,
             'device_id': persistentDeviceId,
             'honeypot': '',
             'client_elapsed_ms': elapsed,
           },
         );
 
-        final data = res.data;
         if (data is Map && data['tracking_number'] != null) {
           final trackingNo = data['tracking_number'].toString();
-          // Fetch created application using tracking RPC to obtain row ID for document linking
           final tracked = await trackApplication(
             trackingNumber: trackingNo,
             phoneNumber: draft.phone,
@@ -153,48 +212,12 @@ class ApplicationRepository {
           );
         }
       } else {
-        // Authenticated citizen: direct database insert
-        final res = await _client
-            .from('legal_aid_application')
-            .insert(insertData)
-            .select(_applicationSelectFields)
-            .single();
-
+        // Authenticated citizen: atomic RPC insert (application + application_document)
+        final res = await invokeSubmitRpc(
+          application: insertData,
+          documents: documentPayloads,
+        );
         application = LegalAidApplication.fromJson(res);
-      }
-
-      // Upload and link documents if any
-      final docCodes = draft.documentStoragePaths.keys.toList();
-      if (docCodes.isNotEmpty && application.id.isNotEmpty) {
-        try {
-          final docRows = await _client
-              .from('document_master')
-              .select('id, document_code')
-              .inFilter('document_code', docCodes);
-
-          final idByCode = <String, dynamic>{
-            for (final row in docRows)
-              row['document_code'] as String: row['id'],
-          };
-
-          final links = <Map<String, dynamic>>[
-            for (final entry in draft.documentStoragePaths.entries)
-              if (idByCode[entry.key] != null)
-                {
-                  'application_id': application.id,
-                  'document_id': idByCode[entry.key],
-                  'file_url': entry.value,
-                  'file_name': '${entry.key}.jpg',
-                },
-          ];
-
-          if (links.isNotEmpty) {
-            await _client.from('application_document').insert(links);
-          }
-        } catch (docErr) {
-          // ignore: avoid_print
-          print('[ApplicationRepository] Document linking failed: $docErr');
-        }
       }
 
       return application;
@@ -673,6 +696,37 @@ class ApplicationRepository {
         .eq('application_id', applicationId)
         .order('created_at', ascending: false);
     return List<Map<String, dynamic>>.from(res);
+  }
+
+  /// Build the unpredictable private storage path for a Supporting Document.
+  static String buildStoragePath({
+    required String draftUuid,
+    required SupportingDocument document,
+  }) {
+    return 'draft-uploads/$draftUuid/${document.id}.${document.fileExtension}';
+  }
+
+  /// Upload a locally cached Supporting Document to private storage (write-only INSERT).
+  Future<String> uploadSupportingDocument({
+    required String draftUuid,
+    required SupportingDocument document,
+    required Uint8List bytes,
+    void Function(double progress)? onProgress,
+  }) async {
+    final path = buildStoragePath(draftUuid: draftUuid, document: document);
+    onProgress?.call(0.15);
+    await _client.storage
+        .from('legal-documents')
+        .uploadBinary(
+          path,
+          bytes,
+          fileOptions: FileOptions(
+            upsert: false,
+            contentType: document.mimeType,
+          ),
+        );
+    onProgress?.call(1.0);
+    return path;
   }
 
   /// Upload a document to Supabase storage
