@@ -159,7 +159,10 @@ class Step4DocumentUploadScreen extends StatelessWidget {
                 )
               else
                 ...docs.map((d) {
-                  final existingPath =
+                  final localDoc = draft?.supportingDocuments
+                      .where((s) => s.documentCode == d.documentCode)
+                      .firstOrNull;
+                  final existingPath = localDoc?.localFilePath ??
                       draft?.documentStoragePaths[d.documentCode];
 
                   // Which selection asked for this document (badge labels)
@@ -176,6 +179,7 @@ class Step4DocumentUploadScreen extends StatelessWidget {
                   return DocumentPickerTile(
                     doc: d,
                     uploadedPath: existingPath,
+                    localFileName: localDoc?.fileName,
                     requiredByLabels: badgeLabels,
                     onFilePicked: (docCode, fileName, bytes) async {
                       await draftProvider.attachDocument(
@@ -187,6 +191,7 @@ class Step4DocumentUploadScreen extends StatelessWidget {
                     onFileRemoved: (docCode) async {
                       await draftProvider.removeDocument(docCode);
                     },
+                    onReadLocalBytes: draftProvider.readLocalDocumentBytes,
                   );
                 }),
             ],

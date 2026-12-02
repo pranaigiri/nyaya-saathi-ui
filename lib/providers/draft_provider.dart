@@ -1,8 +1,13 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:uuid/uuid.dart';
 import '../models/draft_application_model.dart';
 import '../models/document_master.dart';
+import '../models/supporting_document.dart';
+import '../core/services/document_processor_service.dart';
 import '../core/services/hive_draft_service.dart';
+import '../core/services/local_document_store.dart';
 import '../data/repositories/application_repository.dart';
 import 'apply_data_provider.dart';
 
@@ -14,9 +19,16 @@ class DraftProvider extends ChangeNotifier {
   bool _isLoading = false;
   ApplyDataProvider? _applyDataProvider;
   final ApplicationRepository _appRepo;
+  final LocalDocumentStore _documentStore;
+  final DocumentProcessorService _documentProcessor;
 
-  DraftProvider({ApplicationRepository? appRepo})
-      : _appRepo = appRepo ?? ApplicationRepository();
+  DraftProvider({
+    ApplicationRepository? appRepo,
+    LocalDocumentStore? documentStore,
+    DocumentProcessorService? documentProcessor,
+  })  : _appRepo = appRepo ?? ApplicationRepository(),
+        _documentStore = documentStore ?? FileLocalDocumentStore(),
+        _documentProcessor = documentProcessor ?? DocumentProcessorService();
 
   DraftApplicationModel? get draft => _draft;
   List<DocumentMaster> get requiredDocuments => _requiredDocuments;
@@ -47,7 +59,7 @@ class DraftProvider extends ChangeNotifier {
     // the wizard, selected nothing and pressed back). These should never
     // trigger a "Resume Draft Application?" prompt.
     if (_draft != null && !_draft!.hasMeaningfulData) {
-      await HiveDraftService.clearDraft();
+      await _clearDraftFilesAndPrefs();
       _draft = null;
     }
 
@@ -59,11 +71,19 @@ class DraftProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _clearDraftFilesAndPrefs() async {
+    final existing = _draft ?? await HiveDraftService.getDraft();
+    if (existing != null && existing.supportingDocuments.isNotEmpty) {
+      await _documentStore.clearDraftFiles(existing.draftUuid);
+    }
+    await HiveDraftService.clearDraft();
+  }
+
   Future<void> startNewDraft({Profile? profile, String? districtName}) async {
     _isLoading = true;
     notifyListeners();
 
-    await HiveDraftService.clearDraft();
+    await _clearDraftFilesAndPrefs();
     _draft = await HiveDraftService.createOrGetDraft();
     _requiredDocuments = [];
 
@@ -90,7 +110,7 @@ class DraftProvider extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
 
-    await HiveDraftService.clearDraft();
+    await _clearDraftFilesAndPrefs();
     _draft = null;
     _requiredDocuments = [];
 
@@ -179,22 +199,57 @@ class DraftProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> _removeLocalDocumentsForCode(String docCode) async {
+    final matching = _draft!.supportingDocuments
+        .where((d) => d.documentCode == docCode)
+        .toList();
+    for (final doc in matching) {
+      await _documentStore.deleteFile(doc.localFilePath);
+    }
+    _draft!.supportingDocuments.removeWhere((d) => d.documentCode == docCode);
+  }
+
   Future<void> attachDocument(String docCode, String fileName, List<int> bytes) async {
     if (_draft == null) return;
-    final storagePath = await _appRepo.uploadDocument(
-      draftUuid: _draft!.draftUuid,
-      docCode: docCode,
-      fileName: fileName,
-      bytes: bytes,
+
+    final processed = await _documentProcessor.processImage(
+      Uint8List.fromList(bytes),
+      originalFileName: fileName,
     );
-    _draft!.documentStoragePaths[docCode] = storagePath;
+
+    final docId = const Uuid().v4();
+    final localPath = await _documentStore.saveFile(
+      draftUuid: _draft!.draftUuid,
+      documentId: docId,
+      fileName: processed.fileName,
+      bytes: processed.bytes,
+    );
+
+    // Replace existing attachment for this docCode in Ticket 01 (multi-file comes in Ticket 02).
+    await _removeLocalDocumentsForCode(docCode);
+
+    _draft!.supportingDocuments.add(
+      SupportingDocument(
+        id: docId,
+        documentCode: docCode,
+        fileName: processed.fileName,
+        mimeType: processed.mimeType,
+        fileSizeInBytes: processed.sizeInBytes,
+        localFilePath: localPath,
+      ),
+    );
     await saveDraft();
   }
 
   Future<void> removeDocument(String docCode) async {
     if (_draft == null) return;
+    await _removeLocalDocumentsForCode(docCode);
     _draft!.documentStoragePaths.remove(docCode);
     await saveDraft();
+  }
+
+  Future<Uint8List?> readLocalDocumentBytes(String localFilePath) {
+    return _documentStore.readFile(localFilePath);
   }
 
   Future<void> saveDraft() async {
@@ -214,7 +269,7 @@ class DraftProvider extends ChangeNotifier {
     );
     final trackingNo = app.trackingNumber.isNotEmpty ? app.trackingNumber : 'LA-${DateTime.now().millisecondsSinceEpoch}';
 
-    await HiveDraftService.clearDraft();
+    await _clearDraftFilesAndPrefs();
     _draft = null;
     _requiredDocuments = [];
     notifyListeners();

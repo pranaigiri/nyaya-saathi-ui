@@ -1,3 +1,5 @@
+import 'supporting_document.dart';
+
 class DraftApplicationModel {
   final String draftUuid;
   int stepIndex;
@@ -28,6 +30,9 @@ class DraftApplicationModel {
   // Storage path map for picked documents: docCode -> Supabase Storage Path
   Map<String, String> documentStoragePaths;
 
+  // Locally cached Supporting Documents (persisted until atomic Submit)
+  List<SupportingDocument> supportingDocuments;
+
   String get summaryOfGrievance => caseDetails;
   set summaryOfGrievance(String value) => caseDetails = value;
 
@@ -45,7 +50,8 @@ class DraftApplicationModel {
         (districtId != null && districtId!.isNotEmpty) ||
         (dob != null && dob!.isNotEmpty);
     final hasGrievance = caseDetails.trim().isNotEmpty || reliefSought.trim().isNotEmpty;
-    final hasDocuments = documentStoragePaths.isNotEmpty;
+    final hasDocuments =
+        documentStoragePaths.isNotEmpty || supportingDocuments.isNotEmpty;
 
     return hasCategory || hasCaseType || hasApplicant || hasGrievance || hasDocuments;
   }
@@ -73,7 +79,9 @@ class DraftApplicationModel {
     this.reliefSought = '',
     this.preferredAdvocateId,
     Map<String, String>? documentStoragePaths,
-  }) : documentStoragePaths = documentStoragePaths ?? {};
+    List<SupportingDocument>? supportingDocuments,
+  }) : documentStoragePaths = documentStoragePaths ?? {},
+       supportingDocuments = supportingDocuments ?? [];
 
   Map<String, dynamic> toJson() => {
     'draftUuid': draftUuid,
@@ -98,6 +106,7 @@ class DraftApplicationModel {
     'reliefSought': reliefSought,
     'preferredAdvocateId': preferredAdvocateId,
     'documentStoragePaths': documentStoragePaths,
+    'supportingDocuments': supportingDocuments.map((d) => d.toJson()).toList(),
   };
 
   factory DraftApplicationModel.fromJson(Map<String, dynamic> json) {
@@ -124,6 +133,11 @@ class DraftApplicationModel {
       reliefSought: json['reliefSought'] ?? '',
       preferredAdvocateId: json['preferredAdvocateId']?.toString(),
       documentStoragePaths: Map<String, String>.from(json['documentStoragePaths'] ?? {}),
+      supportingDocuments: (json['supportingDocuments'] as List<dynamic>?)
+              ?.whereType<Map<String, dynamic>>()
+              .map(SupportingDocument.fromJson)
+              .toList() ??
+          [],
     );
   }
 }

@@ -1,24 +1,31 @@
+import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import '../core/constants/app_colors.dart';
+import '../core/services/document_processor_service.dart';
 import '../models/document_master.dart';
 import 'document_scanner_modal.dart';
 
 class DocumentPickerTile extends StatefulWidget {
   final DocumentMaster doc;
   final String? uploadedPath;
+  final String? localFileName;
   final List<String> requiredByLabels;
   final Function(String docCode, String fileName, List<int> bytes) onFilePicked;
   final Function(String docCode)? onFileRemoved;
+  final Future<Uint8List?> Function(String localPath)? onReadLocalBytes;
 
   const DocumentPickerTile({
     super.key,
     required this.doc,
     this.uploadedPath,
+    this.localFileName,
     this.requiredByLabels = const [],
     required this.onFilePicked,
     this.onFileRemoved,
+    this.onReadLocalBytes,
   });
 
   @override
@@ -44,12 +51,15 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
     });
     try {
       await widget.onFilePicked(docCode, fileName, bytes);
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
+        final message = e is DocumentValidationException
+            ? e.message
+            : 'Failed to process ${widget.doc.documentName}. Please try again.';
         setState(() {
           _localByteCache.remove(docCode);
           _localFileNameCache.remove(docCode);
-          _uploadError = 'Failed to upload ${widget.doc.documentName}. Please try again.';
+          _uploadError = message;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -71,14 +81,25 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
   Future<void> _pickFile(String docCode) async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
-      allowedExtensions: ['jpg', 'jpeg', 'png', 'pdf'],
+      allowedExtensions: ['jpg', 'jpeg', 'png', 'heic', 'webp', 'pdf'],
       withData: true,
     );
 
     if (result != null && result.files.isNotEmpty) {
       final file = result.files.first;
-      if (file.bytes != null) {
-        await _handleUpload(docCode, file.name, file.bytes!);
+      Uint8List? bytes = file.bytes;
+      if (bytes == null && file.path != null && !kIsWeb) {
+        bytes = await File(file.path!).readAsBytes();
+      }
+      if (bytes != null) {
+        await _handleUpload(docCode, file.name, bytes);
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not read the selected file. Please try another file.'),
+            backgroundColor: AppColors.dangerRed,
+          ),
+        );
       }
     }
   }
@@ -111,10 +132,19 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
     );
   }
 
-  void _viewFile(String docCode, String titleLabel, String? storagePath) {
-    final bytes = _localByteCache[docCode];
-    final fileName = _localFileNameCache[docCode] ?? storagePath ?? "Document";
+  Future<void> _viewFile(String docCode, String titleLabel, String? storagePath) async {
+    var bytes = _localByteCache[docCode];
+    if (bytes == null && storagePath != null && widget.onReadLocalBytes != null) {
+      final diskBytes = await widget.onReadLocalBytes!(storagePath);
+      if (diskBytes != null) {
+        bytes = diskBytes;
+        _localByteCache[docCode] = diskBytes;
+      }
+    }
+    final fileName =
+        _localFileNameCache[docCode] ?? widget.localFileName ?? storagePath ?? "Document";
 
+    if (!mounted) return;
     showDialog(
       context: context,
       builder: (context) => _DocumentPreviewDialog(

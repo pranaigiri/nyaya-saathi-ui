@@ -1,11 +1,17 @@
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nyaya_saathi/core/services/document_processor_service.dart';
+import 'package:nyaya_saathi/core/services/local_document_store.dart';
 import 'package:nyaya_saathi/data/repositories/application_repository.dart';
 import 'package:nyaya_saathi/data/repositories/local_apply_repository.dart';
 import 'package:nyaya_saathi/models/draft_application_model.dart';
 import 'package:nyaya_saathi/providers/draft_provider.dart';
 
-class _FailingUploadApplicationRepository extends ApplicationRepository {
+class _ThrowIfUploadedRepository extends ApplicationRepository {
+  bool uploadCalled = false;
+
   @override
   Future<String> uploadDocument({
     required String draftUuid,
@@ -13,8 +19,46 @@ class _FailingUploadApplicationRepository extends ApplicationRepository {
     required String fileName,
     required List<int> bytes,
   }) async {
-    throw Exception('Storage upload failed');
+    uploadCalled = true;
+    throw Exception('Step 4 must not upload to cloud storage');
   }
+}
+
+class _InMemoryLocalDocumentStore implements LocalDocumentStore {
+  final Map<String, Uint8List> files = {};
+
+  @override
+  Future<String> saveFile({
+    required String draftUuid,
+    required String documentId,
+    required String fileName,
+    required Uint8List bytes,
+  }) async {
+    final path = 'memory://$draftUuid/${documentId}_$fileName';
+    files[path] = bytes;
+    return path;
+  }
+
+  @override
+  Future<Uint8List?> readFile(String localFilePath) async {
+    return files[localFilePath];
+  }
+
+  @override
+  Future<void> deleteFile(String localFilePath) async {
+    files.remove(localFilePath);
+  }
+
+  @override
+  Future<void> clearDraftFiles(String draftUuid) async {
+    files.removeWhere((key, _) => key.startsWith('memory://$draftUuid/'));
+  }
+}
+
+Uint8List _sampleValidJpeg() {
+  final image = img.Image(width: 200, height: 150);
+  img.fill(image, color: img.ColorRgb8(50, 100, 150));
+  return Uint8List.fromList(img.encodeJpg(image, quality: 90));
 }
 
 void main() {
@@ -51,17 +95,68 @@ void main() {
       );
     });
 
-    test('attachDocument rethrows on storage failure and leaves document unattached', () async {
+    test('attachDocument rejects invalid magic bytes and leaves draft clean', () async {
       SharedPreferences.setMockInitialValues({});
-      final provider = DraftProvider(appRepo: _FailingUploadApplicationRepository());
+      final store = _InMemoryLocalDocumentStore();
+      final repo = _ThrowIfUploadedRepository();
+      final provider = DraftProvider(appRepo: repo, documentStore: store);
       await provider.startNewDraft();
 
       await expectLater(
         () => provider.attachDocument('ID_PROOF', 'id.jpg', [1, 2, 3]),
-        throwsException,
+        throwsA(isA<DocumentValidationException>()),
       );
 
-      expect(provider.draft!.documentStoragePaths.containsKey('ID_PROOF'), isFalse);
+      expect(repo.uploadCalled, isFalse);
+      expect(provider.draft!.supportingDocuments, isEmpty);
+      expect(store.files, isEmpty);
+    });
+
+    test('attachDocument compresses locally without cloud upload and persists across reload', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = _InMemoryLocalDocumentStore();
+      final repo = _ThrowIfUploadedRepository();
+      final provider = DraftProvider(appRepo: repo, documentStore: store);
+      await provider.startNewDraft();
+
+      await provider.attachDocument('ID_PROOF', 'aadhaar.png', _sampleValidJpeg());
+
+      expect(repo.uploadCalled, isFalse);
+      expect(provider.draft!.supportingDocuments, hasLength(1));
+      final doc = provider.draft!.supportingDocuments.first;
+      expect(doc.documentCode, equals('ID_PROOF'));
+      expect(doc.mimeType, equals('image/jpeg'));
+      expect(doc.fileName, equals('aadhaar.jpg'));
+      expect(store.files.containsKey(doc.localFilePath), isTrue);
+
+      // Simulate app restart by loading draft into a fresh DraftProvider
+      final reloaded = DraftProvider(appRepo: repo, documentStore: store);
+      await reloaded.loadDraft();
+      expect(reloaded.draft, isNotNull);
+      expect(reloaded.draft!.supportingDocuments, hasLength(1));
+      expect(reloaded.draft!.supportingDocuments.first.localFilePath, equals(doc.localFilePath));
+    });
+
+    test('removeDocument and clearDraft delete local cached files', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = _InMemoryLocalDocumentStore();
+      final provider = DraftProvider(
+        appRepo: _ThrowIfUploadedRepository(),
+        documentStore: store,
+      );
+      await provider.startNewDraft();
+
+      await provider.attachDocument('ID_PROOF', 'id.jpg', _sampleValidJpeg());
+      await provider.attachDocument('INCOME_CERT', 'income.jpg', _sampleValidJpeg());
+      expect(store.files, hasLength(2));
+
+      await provider.removeDocument('ID_PROOF');
+      expect(provider.draft!.supportingDocuments, hasLength(1));
+      expect(store.files, hasLength(1));
+
+      await provider.clearDraft();
+      expect(provider.draft, isNull);
+      expect(store.files, isEmpty);
     });
   });
 }

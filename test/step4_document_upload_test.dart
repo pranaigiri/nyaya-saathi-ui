@@ -2,8 +2,10 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nyaya_saathi/core/services/local_document_store.dart';
 import 'package:nyaya_saathi/data/repositories/application_repository.dart';
 import 'package:nyaya_saathi/data/repositories/apply_repository.dart';
 import 'package:nyaya_saathi/data/repositories/local_apply_repository.dart';
@@ -66,7 +68,39 @@ class _FakeApplyRepositoryWithDoc implements ApplyRepository {
   Future<List<Taluka>> getTalukas({String? districtId}) => _inner.getTalukas(districtId: districtId);
 }
 
+class _InMemoryLocalDocumentStore implements LocalDocumentStore {
+  final Map<String, Uint8List> files = {};
+
+  @override
+  Future<String> saveFile({
+    required String draftUuid,
+    required String documentId,
+    required String fileName,
+    required Uint8List bytes,
+  }) async {
+    final path = 'memory://$draftUuid/${documentId}_$fileName';
+    files[path] = bytes;
+    return path;
+  }
+
+  @override
+  Future<Uint8List?> readFile(String localFilePath) async => files[localFilePath];
+
+  @override
+  Future<void> deleteFile(String localFilePath) async => files.remove(localFilePath);
+
+  @override
+  Future<void> clearDraftFiles(String draftUuid) async {
+    files.removeWhere((k, _) => k.startsWith('memory://$draftUuid/'));
+  }
+}
+
 class _FakeFilePicker extends FilePicker {
+  final Uint8List bytesToReturn;
+  final String fileName;
+
+  _FakeFilePicker({required this.bytesToReturn, this.fileName = 'id.jpg'});
+
   @override
   Future<FilePickerResult?> pickFiles({
     String? dialogTitle,
@@ -84,9 +118,9 @@ class _FakeFilePicker extends FilePicker {
   }) async {
     return FilePickerResult([
       PlatformFile(
-        name: 'id.jpg',
-        size: 3,
-        bytes: Uint8List.fromList([1, 2, 3]),
+        name: fileName,
+        size: bytesToReturn.length,
+        bytes: bytesToReturn,
       ),
     ]);
   }
@@ -160,12 +194,15 @@ void main() {
       expect(nextCalled, isTrue);
     });
 
-    testWidgets('surfaces error and keeps document unattached when upload fails', (tester) async {
-      FilePicker.platform = _FakeFilePicker();
+    testWidgets('surfaces validation error and keeps document unattached for invalid file bytes', (tester) async {
+      FilePicker.platform = _FakeFilePicker(
+        bytesToReturn: Uint8List.fromList([1, 2, 3]),
+      );
 
       final failingApplyData = ApplyDataProvider(_FakeApplyRepositoryWithDoc());
       final failingDraftProvider = DraftProvider(
         appRepo: _FailingUploadApplicationRepository(),
+        documentStore: _InMemoryLocalDocumentStore(),
       );
       failingDraftProvider.setApplyDataProvider(failingApplyData);
       await failingDraftProvider.startNewDraft();
@@ -192,12 +229,61 @@ void main() {
       expect(find.text('Status: Pending'), findsOneWidget);
 
       await tester.tap(find.text('Upload'));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Failed to upload'), findsWidgets);
+      expect(find.textContaining('Unsupported or invalid image file'), findsWidgets);
       expect(find.text('Status: Pending'), findsOneWidget);
       expect(find.text('File Attached'), findsNothing);
-      expect(failingDraftProvider.draft!.documentStoragePaths, isEmpty);
+      expect(failingDraftProvider.draft!.supportingDocuments, isEmpty);
+    });
+
+    testWidgets('compresses and caches valid image locally without cloud upload', (tester) async {
+      final image = img.Image(width: 200, height: 150);
+      img.fill(image, color: img.ColorRgb8(20, 90, 180));
+      final validJpeg = Uint8List.fromList(img.encodeJpg(image, quality: 90));
+
+      FilePicker.platform = _FakeFilePicker(
+        bytesToReturn: validJpeg,
+        fileName: 'aadhaar.jpg',
+      );
+
+      final localStore = _InMemoryLocalDocumentStore();
+      final applyData = ApplyDataProvider(_FakeApplyRepositoryWithDoc());
+      final localDraftProvider = DraftProvider(
+        appRepo: _FailingUploadApplicationRepository(),
+        documentStore: localStore,
+      );
+      localDraftProvider.setApplyDataProvider(applyData);
+      await localDraftProvider.startNewDraft();
+      await localDraftProvider.updateCategory('cat-1', 'GEN', 'General');
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ApplyDataProvider>.value(value: applyData),
+            ChangeNotifierProvider<DraftProvider>.value(value: localDraftProvider),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Step4DocumentUploadScreen(
+                onNext: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Upload'));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('File Attached'), findsOneWidget);
+      expect(localDraftProvider.draft!.supportingDocuments, hasLength(1));
+      expect(localStore.files, hasLength(1));
     });
   });
 }
