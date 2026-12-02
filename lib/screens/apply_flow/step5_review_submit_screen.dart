@@ -1,7 +1,11 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../core/services/pdf_generator_service.dart';
+import '../../models/draft_application_model.dart';
 import '../../providers/draft_provider.dart';
 import '../../providers/auth_provider.dart';
 import 'application_success_screen.dart';
@@ -14,8 +18,16 @@ import '../../widgets/rate_limit_dialog.dart';
 
 class Step5ReviewSubmitScreen extends StatefulWidget {
   final VoidCallback onBack;
+  final Future<void> Function(Uint8List bytes, String filename)? onExportPdf;
+  final Stream<Uint8List> Function(Uint8List pdfBytes, {double dpi})?
+  pdfRasterizer;
 
-  const Step5ReviewSubmitScreen({super.key, required this.onBack});
+  const Step5ReviewSubmitScreen({
+    super.key,
+    required this.onBack,
+    this.onExportPdf,
+    this.pdfRasterizer,
+  });
 
   @override
   State<Step5ReviewSubmitScreen> createState() => _Step5ReviewSubmitScreenState();
@@ -24,7 +36,52 @@ class Step5ReviewSubmitScreen extends StatefulWidget {
 class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
   bool _declarationAccepted = false;
   bool _isSubmitting = false;
+  bool _isExportingPdf = false;
   final DateTime _screenOpenedAt = DateTime.now();
+
+  Future<void> _handlePreviewPdf(
+    DraftProvider draftProvider,
+    DraftApplicationModel draft,
+    List<DocumentMaster> docs,
+  ) async {
+    if (_isExportingPdf) return;
+    setState(() => _isExportingPdf = true);
+
+    try {
+      final documentLabels = <String, String>{
+        for (final d in docs) d.documentCode: d.documentName,
+      };
+      final bytes = await PdfGeneratorService.generateA4FormPdf(
+        draft,
+        documentLabels: documentLabels,
+        readDocumentBytes: (doc) =>
+            draftProvider.readLocalDocumentBytes(doc.localFilePath),
+        pdfRasterizer: widget.pdfRasterizer,
+      );
+
+      final safeId = draft.draftUuid.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final filename = 'SLSA_Draft_${safeId.isNotEmpty ? safeId : 'application'}.pdf';
+
+      if (widget.onExportPdf != null) {
+        await widget.onExportPdf!(bytes, filename);
+      } else {
+        await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.tr('pdf_export_error')),
+          backgroundColor: AppColors.dangerRed,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isExportingPdf = false);
+      }
+    }
+  }
 
   Future<void> _submitApplication() async {
     setState(() => _isSubmitting = true);
@@ -209,7 +266,38 @@ class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
                     }),
                 ],
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
+
+              // Pre-Submit Application PDF Preview / Download Action
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: (_isExportingPdf || _isSubmitting)
+                      ? null
+                      : () => _handlePreviewPdf(draftProvider, draft, docs),
+                  icon: _isExportingPdf
+                      ? const SizedBox(
+                          height: 18,
+                          width: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.picture_as_pdf_outlined),
+                  label: Text(
+                    _isExportingPdf
+                        ? 'Generating Application PDF...'
+                        : 'Preview / Download Application PDF',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primaryBlue,
+                    side: const BorderSide(color: AppColors.primaryBlue),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
 
               // Declaration Checkbox
               Material(

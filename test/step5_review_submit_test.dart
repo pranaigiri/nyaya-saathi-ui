@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -205,4 +206,150 @@ void main() {
     expect(draftProvider.draft, isNull);
     expect(store.files, isEmpty);
   });
+
+  testWidgets(
+    'Step 5 Preview / Download Application PDF generates A4 PDF with attached image and PDF pages',
+    (tester) async {
+      final store = _InMemoryDocumentStore();
+      final repo = _Step5MockRepo();
+      final applyDataProvider = ApplyDataProvider(LocalApplyRepository());
+      final draftProvider = DraftProvider(appRepo: repo, documentStore: store);
+      draftProvider.setApplyDataProvider(applyDataProvider);
+
+      final pageImage = img.Image(width: 40, height: 60);
+      img.fill(pageImage, color: img.ColorRgb8(230, 230, 230));
+      final pagePng = Uint8List.fromList(img.encodePng(pageImage));
+
+      await tester.runAsync(() async {
+        await draftProvider.startNewDraft();
+        await draftProvider.updateCategory('cat-1', 'CAT_GENERAL', 'General');
+        await draftProvider.updateApplicantDetails(
+          fullName: 'Sonam Wangchuk',
+          gender: 'Male',
+          villageTown: 'Gangtok',
+          districtId: 'dist-1',
+          districtName: 'Gangtok',
+          email: 'sonam@example.com',
+          phone: '9876543210',
+        );
+        await draftProvider.attachDocument(
+          'IDENTIFICATION_DOCUMENT',
+          'voter.jpg',
+          _sampleJpeg(),
+        );
+        await draftProvider.attachDocument(
+          'OTHER',
+          'court_notice.pdf',
+          Uint8List.fromList('%PDF-1.4\n%content\n%%EOF'.codeUnits),
+        );
+      });
+
+      Uint8List? exportedBytes;
+      String? exportedFilename;
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>(
+              create: (_) => _FakeAuthProvider(),
+            ),
+            ChangeNotifierProvider<ApplyDataProvider>.value(
+              value: applyDataProvider,
+            ),
+            ChangeNotifierProvider<DraftProvider>.value(value: draftProvider),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Step5ReviewSubmitScreen(
+                onBack: () {},
+                onExportPdf: (bytes, filename) async {
+                  exportedBytes = bytes;
+                  exportedFilename = filename;
+                },
+                pdfRasterizer: (pdfBytes, {double dpi = 72}) async* {
+                  yield pagePng;
+                  yield pagePng;
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final previewBtn = find.byIcon(Icons.picture_as_pdf_outlined);
+      await tester.scrollUntilVisible(previewBtn, 200);
+      await tester.tap(previewBtn);
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+
+      expect(exportedBytes, isNotNull);
+      expect(ascii.decode(exportedBytes!.sublist(0, 5)), '%PDF-');
+      expect(exportedFilename, startsWith('SLSA_Draft_'));
+      final raw = latin1.decode(exportedBytes!);
+      final match = RegExp(
+        r'/Type\s*/Pages\b[^]*?/Count\s+(\d+)',
+      ).firstMatch(raw);
+      expect(int.parse(match!.group(1)!), 4);
+    },
+  );
+
+  testWidgets(
+    'Step 5 Preview / Download Application PDF surfaces export errors via SnackBar',
+    (tester) async {
+      final store = _InMemoryDocumentStore();
+      final repo = _Step5MockRepo();
+      final applyDataProvider = ApplyDataProvider(LocalApplyRepository());
+      final draftProvider = DraftProvider(appRepo: repo, documentStore: store);
+      draftProvider.setApplyDataProvider(applyDataProvider);
+
+      await tester.runAsync(() async {
+        await draftProvider.startNewDraft();
+        await draftProvider.updateApplicantDetails(
+          fullName: 'Sonam Wangchuk',
+          gender: 'Male',
+          villageTown: 'Gangtok',
+          districtId: 'dist-1',
+          districtName: 'Gangtok',
+          email: '',
+          phone: '9876543210',
+        );
+      });
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>(
+              create: (_) => _FakeAuthProvider(),
+            ),
+            ChangeNotifierProvider<ApplyDataProvider>.value(
+              value: applyDataProvider,
+            ),
+            ChangeNotifierProvider<DraftProvider>.value(value: draftProvider),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Step5ReviewSubmitScreen(
+                onBack: () {},
+                onExportPdf: (_, _) async {
+                  throw Exception('Print service unavailable');
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final previewBtn = find.byIcon(Icons.picture_as_pdf_outlined);
+      await tester.scrollUntilVisible(previewBtn, 200);
+      await tester.tap(previewBtn);
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+
+      expect(find.byType(SnackBar), findsOneWidget);
+    },
+  );
 }
