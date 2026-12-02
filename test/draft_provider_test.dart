@@ -158,5 +158,85 @@ void main() {
       expect(provider.draft, isNull);
       expect(store.files, isEmpty);
     });
+
+    test('attachDocument appends multiple files under same documentCode and OTHER', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = _InMemoryLocalDocumentStore();
+      final provider = DraftProvider(
+        appRepo: _ThrowIfUploadedRepository(),
+        documentStore: store,
+      );
+      await provider.startNewDraft();
+
+      await provider.attachDocument('ID_PROOF', 'front.jpg', _sampleValidJpeg());
+      await provider.attachDocument('ID_PROOF', 'back.jpg', _sampleValidJpeg());
+      await provider.attachDocument(DraftProvider.otherDocumentCode, 'extra.jpg', _sampleValidJpeg());
+
+      expect(provider.supportingDocumentCount, equals(3));
+      expect(provider.documentsForCode('ID_PROOF'), hasLength(2));
+      expect(provider.documentsForCode(DraftProvider.otherDocumentCode), hasLength(1));
+      expect(store.files, hasLength(3));
+    });
+
+    test('enforces 5-file cap and frees slot when removing individual document by id', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = _InMemoryLocalDocumentStore();
+      final provider = DraftProvider(
+        appRepo: _ThrowIfUploadedRepository(),
+        documentStore: store,
+      );
+      await provider.startNewDraft();
+
+      for (var i = 0; i < DraftProvider.maxSupportingDocuments; i++) {
+        await provider.attachDocument('ID_PROOF', 'page_$i.jpg', _sampleValidJpeg());
+      }
+
+      expect(provider.supportingDocumentCount, equals(5));
+      expect(provider.isDocumentCapReached, isTrue);
+
+      await expectLater(
+        () => provider.attachDocument(DraftProvider.otherDocumentCode, 'sixth.jpg', _sampleValidJpeg()),
+        throwsA(isA<DocumentLimitException>()),
+      );
+      expect(provider.supportingDocumentCount, equals(5));
+      expect(store.files, hasLength(5));
+
+      final secondDoc = provider.documentsForCode('ID_PROOF')[1];
+      await provider.removeDocumentById(secondDoc.id);
+
+      expect(provider.supportingDocumentCount, equals(4));
+      expect(provider.isDocumentCapReached, isFalse);
+      expect(store.files, hasLength(4));
+      expect(store.files.containsKey(secondDoc.localFilePath), isFalse);
+
+      await provider.attachDocument(DraftProvider.otherDocumentCode, 'sixth.jpg', _sampleValidJpeg());
+      expect(provider.supportingDocumentCount, equals(5));
+      expect(store.files, hasLength(5));
+    });
+
+    test('replaceDocument swaps individual file even when 5-file cap is reached', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = _InMemoryLocalDocumentStore();
+      final provider = DraftProvider(
+        appRepo: _ThrowIfUploadedRepository(),
+        documentStore: store,
+      );
+      await provider.startNewDraft();
+
+      for (var i = 0; i < DraftProvider.maxSupportingDocuments; i++) {
+        await provider.attachDocument('ID_PROOF', 'page_$i.jpg', _sampleValidJpeg());
+      }
+
+      final target = provider.documentsForCode('ID_PROOF')[2];
+      await provider.replaceDocument(target.id, 'replacement.png', _sampleValidJpeg());
+
+      expect(provider.supportingDocumentCount, equals(5));
+      expect(store.files, hasLength(5));
+      expect(store.files.containsKey(target.localFilePath), isFalse);
+      final updated = provider.documentsForCode('ID_PROOF')[2];
+      expect(updated.documentCode, equals('ID_PROOF'));
+      expect(updated.fileName, equals('replacement.jpg'));
+      expect(store.files.containsKey(updated.localFilePath), isTrue);
+    });
   });
 }

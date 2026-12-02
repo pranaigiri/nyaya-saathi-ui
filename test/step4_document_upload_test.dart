@@ -226,15 +226,15 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Identity Proof'), findsOneWidget);
-      expect(find.text('Status: Pending'), findsOneWidget);
+      expect(find.text('Status: Pending'), findsNWidgets(2));
 
-      await tester.tap(find.text('Upload'));
+      await tester.tap(find.text('Upload').first);
       await tester.pump();
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
       await tester.pumpAndSettle();
 
       expect(find.textContaining('Unsupported or invalid image file'), findsWidgets);
-      expect(find.text('Status: Pending'), findsOneWidget);
+      expect(find.text('Status: Pending'), findsNWidgets(2));
       expect(find.text('File Attached'), findsNothing);
       expect(failingDraftProvider.draft!.supportingDocuments, isEmpty);
     });
@@ -276,7 +276,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Upload'));
+      await tester.tap(find.text('Upload').first);
       await tester.pump();
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
       await tester.pumpAndSettle();
@@ -284,6 +284,157 @@ void main() {
       expect(find.text('File Attached'), findsOneWidget);
       expect(localDraftProvider.draft!.supportingDocuments, hasLength(1));
       expect(localStore.files, hasLength(1));
+    });
+
+    testWidgets('shows live 5-file counter and Other section even when required list is empty', (tester) async {
+      final image = img.Image(width: 100, height: 100);
+      img.fill(image, color: img.ColorRgb8(10, 120, 40));
+      final validJpeg = Uint8List.fromList(img.encodeJpg(image, quality: 90));
+
+      FilePicker.platform = _FakeFilePicker(
+        bytesToReturn: validJpeg,
+        fileName: 'extra_note.jpg',
+      );
+
+      final localStore = _InMemoryLocalDocumentStore();
+      final localDraftProvider = DraftProvider(
+        appRepo: _FailingUploadApplicationRepository(),
+        documentStore: localStore,
+      );
+      localDraftProvider.setApplyDataProvider(applyDataProvider);
+      await localDraftProvider.startNewDraft();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ApplyDataProvider>.value(value: applyDataProvider),
+            ChangeNotifierProvider<DraftProvider>.value(value: localDraftProvider),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Step4DocumentUploadScreen(onNext: () {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('0 / 5 attached'), findsOneWidget);
+      expect(find.text('Other / Additional Documents'), findsOneWidget);
+
+      await tester.tap(find.text('Upload'));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 / 5 attached'), findsOneWidget);
+      expect(localDraftProvider.documentsForCode(DraftProvider.otherDocumentCode), hasLength(1));
+    });
+
+    testWidgets('supports multi-file grouping, individual removal, and 5-file cap in UI', (tester) async {
+      final image = img.Image(width: 100, height: 100);
+      img.fill(image, color: img.ColorRgb8(180, 90, 20));
+      final validJpeg = Uint8List.fromList(img.encodeJpg(image, quality: 90));
+
+      FilePicker.platform = _FakeFilePicker(
+        bytesToReturn: validJpeg,
+        fileName: 'id_front.jpg',
+      );
+
+      final localStore = _InMemoryLocalDocumentStore();
+      final applyData = ApplyDataProvider(_FakeApplyRepositoryWithDoc());
+      final localDraftProvider = DraftProvider(
+        appRepo: _FailingUploadApplicationRepository(),
+        documentStore: localStore,
+      );
+      localDraftProvider.setApplyDataProvider(applyData);
+      await localDraftProvider.startNewDraft();
+      await localDraftProvider.updateCategory('cat-1', 'GEN', 'General');
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ApplyDataProvider>.value(value: applyData),
+            ChangeNotifierProvider<DraftProvider>.value(value: localDraftProvider),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Step4DocumentUploadScreen(onNext: () {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Attach 2 files to Identity Proof
+      await tester.tap(find.text('Upload').first);
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pumpAndSettle();
+
+      FilePicker.platform = _FakeFilePicker(
+        bytesToReturn: validJpeg,
+        fileName: 'id_back.jpg',
+      );
+      await tester.tap(find.text('Upload').first);
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 Files Attached'), findsOneWidget);
+      expect(find.text('2 / 5 attached'), findsOneWidget);
+      expect(find.text('id_front.jpg'), findsOneWidget);
+      expect(find.text('id_back.jpg'), findsOneWidget);
+
+      // Scroll down so the Other tile is clearly above the bottom button bar
+      await tester.drag(find.byType(ListView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+
+      // Attach 3 more files to reach the 5-file cap
+      for (var i = 0; i < 3; i++) {
+        FilePicker.platform = _FakeFilePicker(
+          bytesToReturn: validJpeg,
+          fileName: 'extra_$i.jpg',
+        );
+        final otherUploadBtn = find.text('Upload').last;
+        await tester.tap(otherUploadBtn);
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+        await tester.pumpAndSettle();
+        await tester.drag(find.byType(ListView), const Offset(0, -100));
+        await tester.pumpAndSettle();
+      }
+
+      // Scroll back up to verify the live counter at the top
+      await tester.drag(find.byType(ListView), const Offset(0, 600));
+      await tester.pumpAndSettle();
+
+      expect(find.text('5 / 5 attached'), findsOneWidget);
+      expect(localDraftProvider.isDocumentCapReached, isTrue);
+
+      // Tapping Upload when capped does nothing (button is disabled)
+      final uploadBtn = tester.widget<ElevatedButton>(
+        find.ancestor(
+          of: find.text('Upload').first,
+          matching: find.byType(ElevatedButton),
+        ),
+      );
+      expect(uploadBtn.onPressed, isNull);
+
+      // Remove one individual file and verify slot is freed
+      final deleteBtn = find.byTooltip('Remove Document').first;
+      await tester.ensureVisible(deleteBtn);
+      await tester.tap(deleteBtn);
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await tester.pumpAndSettle();
+
+      await tester.drag(find.byType(ListView), const Offset(0, 600));
+      await tester.pumpAndSettle();
+
+      expect(find.text('4 / 5 attached'), findsOneWidget);
+      expect(localStore.files, hasLength(4));
+      expect(localDraftProvider.isDocumentCapReached, isFalse);
     });
   });
 }

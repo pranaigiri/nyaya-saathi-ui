@@ -13,6 +13,15 @@ import 'apply_data_provider.dart';
 
 import '../models/profile.dart';
 
+/// Thrown when attaching a Supporting Document would exceed the 5-file cap.
+class DocumentLimitException implements Exception {
+  final String message;
+  const DocumentLimitException(this.message);
+
+  @override
+  String toString() => message;
+}
+
 class DraftProvider extends ChangeNotifier {
   DraftApplicationModel? _draft;
   List<DocumentMaster> _requiredDocuments = [];
@@ -30,9 +39,20 @@ class DraftProvider extends ChangeNotifier {
         _documentStore = documentStore ?? FileLocalDocumentStore(),
         _documentProcessor = documentProcessor ?? DocumentProcessorService();
 
+  static const String otherDocumentCode = 'OTHER';
+  static const int maxSupportingDocuments = 5;
+
   DraftApplicationModel? get draft => _draft;
   List<DocumentMaster> get requiredDocuments => _requiredDocuments;
   bool get isLoading => _isLoading;
+  int get supportingDocumentCount => _draft?.supportingDocuments.length ?? 0;
+  bool get isDocumentCapReached => supportingDocumentCount >= maxSupportingDocuments;
+
+  List<SupportingDocument> documentsForCode(String docCode) {
+    final docs = _draft?.supportingDocuments;
+    if (docs == null) return const [];
+    return docs.where((d) => d.documentCode == docCode).toList();
+  }
 
   void setApplyDataProvider(ApplyDataProvider provider) {
     _applyDataProvider = provider;
@@ -209,9 +229,11 @@ class DraftProvider extends ChangeNotifier {
     _draft!.supportingDocuments.removeWhere((d) => d.documentCode == docCode);
   }
 
-  Future<void> attachDocument(String docCode, String fileName, List<int> bytes) async {
-    if (_draft == null) return;
-
+  Future<SupportingDocument> _processAndSaveDocument(
+    String docCode,
+    String fileName,
+    List<int> bytes,
+  ) async {
     final processed = await _documentProcessor.processImage(
       Uint8List.fromList(bytes),
       originalFileName: fileName,
@@ -225,19 +247,38 @@ class DraftProvider extends ChangeNotifier {
       bytes: processed.bytes,
     );
 
-    // Replace existing attachment for this docCode in Ticket 01 (multi-file comes in Ticket 02).
-    await _removeLocalDocumentsForCode(docCode);
-
-    _draft!.supportingDocuments.add(
-      SupportingDocument(
-        id: docId,
-        documentCode: docCode,
-        fileName: processed.fileName,
-        mimeType: processed.mimeType,
-        fileSizeInBytes: processed.sizeInBytes,
-        localFilePath: localPath,
-      ),
+    return SupportingDocument(
+      id: docId,
+      documentCode: docCode,
+      fileName: processed.fileName,
+      mimeType: processed.mimeType,
+      fileSizeInBytes: processed.sizeInBytes,
+      localFilePath: localPath,
     );
+  }
+
+  Future<void> attachDocument(String docCode, String fileName, List<int> bytes) async {
+    if (_draft == null) return;
+    if (isDocumentCapReached) {
+      throw const DocumentLimitException(
+        'Maximum of $maxSupportingDocuments supporting documents reached. Remove a file before adding another.',
+      );
+    }
+
+    final doc = await _processAndSaveDocument(docCode, fileName, bytes);
+    _draft!.supportingDocuments.add(doc);
+    await saveDraft();
+  }
+
+  Future<void> replaceDocument(String documentId, String fileName, List<int> bytes) async {
+    if (_draft == null) return;
+    final index = _draft!.supportingDocuments.indexWhere((d) => d.id == documentId);
+    if (index == -1) return;
+
+    final existing = _draft!.supportingDocuments[index];
+    final replacement = await _processAndSaveDocument(existing.documentCode, fileName, bytes);
+    await _documentStore.deleteFile(existing.localFilePath);
+    _draft!.supportingDocuments[index] = replacement;
     await saveDraft();
   }
 
@@ -245,6 +286,18 @@ class DraftProvider extends ChangeNotifier {
     if (_draft == null) return;
     await _removeLocalDocumentsForCode(docCode);
     _draft!.documentStoragePaths.remove(docCode);
+    await saveDraft();
+  }
+
+  Future<void> removeDocumentById(String documentId) async {
+    if (_draft == null) return;
+    final index = _draft!.supportingDocuments.indexWhere((d) => d.id == documentId);
+    if (index == -1) return;
+    final removed = _draft!.supportingDocuments.removeAt(index);
+    await _documentStore.deleteFile(removed.localFilePath);
+    if (documentsForCode(removed.documentCode).isEmpty) {
+      _draft!.documentStoragePaths.remove(removed.documentCode);
+    }
     await saveDraft();
   }
 

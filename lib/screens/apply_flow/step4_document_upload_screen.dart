@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../models/document_master.dart';
 import '../../providers/apply_data_provider.dart';
 import '../../providers/draft_provider.dart';
 import '../../widgets/document_picker_tile.dart';
@@ -116,84 +117,136 @@ class Step4DocumentUploadScreen extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 14),
+
+              // Live 5-file cap counter
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: draftProvider.isDocumentCapReached
+                      ? AppColors.accentGold.withValues(alpha: 0.14)
+                      : (isDark ? AppColors.darkSurface : Colors.white),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: draftProvider.isDocumentCapReached
+                        ? AppColors.accentGold
+                        : (isDark ? AppColors.borderDark : AppColors.borderLight),
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.attach_file,
+                          size: 18,
+                          color: draftProvider.isDocumentCapReached
+                              ? AppColors.accentGold
+                              : AppColors.primaryBlue,
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'Supporting Documents',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      '${draftProvider.supportingDocumentCount} / ${DraftProvider.maxSupportingDocuments} attached',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                        color: draftProvider.isDocumentCapReached
+                            ? AppColors.accentGold
+                            : AppColors.primaryBlue,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
 
               if (applyDataProvider.isLoadingDocuments)
                 const Padding(
                   padding: EdgeInsets.all(24),
                   child: Center(child: CircularProgressIndicator()),
                 )
-              else if (docs.isEmpty)
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: isDark ? AppColors.darkSurface : Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: isDark
-                          ? AppColors.borderDark
-                          : AppColors.borderLight,
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.check_circle_outline,
-                        color: AppColors.successGreen,
-                        size: 24,
+              else ...[
+                if (docs.isEmpty) ...[
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: isDark ? AppColors.darkSurface : Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: isDark
+                            ? AppColors.borderDark
+                            : AppColors.borderLight,
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          "No specific documents are required upfront for your selected category. You can proceed directly or skip.",
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: isDark
-                                ? AppColors.textSecondaryDark
-                                : AppColors.textSecondaryLight,
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.check_circle_outline,
+                          color: AppColors.successGreen,
+                          size: 24,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            "No specific documents are required upfront for your selected category. You can proceed directly or skip.",
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: isDark
+                                  ? AppColors.textSecondaryDark
+                                  : AppColors.textSecondaryLight,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                )
-              else
-                ...docs.map((d) {
-                  final localDoc = draft?.supportingDocuments
-                      .where((s) => s.documentCode == d.documentCode)
-                      .firstOrNull;
-                  final existingPath = localDoc?.localFilePath ??
-                      draft?.documentStoragePaths[d.documentCode];
+                  const SizedBox(height: 14),
+                ] else
+                  ...docs.map((d) {
+                    final badgeLabels = <String>[];
+                    if (d.sources.contains('category') &&
+                        categoryName.isNotEmpty) {
+                      badgeLabels.add(categoryName);
+                    }
+                    if (d.sources.contains('case_type') &&
+                        (caseTypeName ?? '').isNotEmpty) {
+                      badgeLabels.add(caseTypeName!);
+                    }
 
-                  // Which selection asked for this document (badge labels)
-                  final badgeLabels = <String>[];
-                  if (d.sources.contains('category') &&
-                      categoryName.isNotEmpty) {
-                    badgeLabels.add(categoryName);
-                  }
-                  if (d.sources.contains('case_type') &&
-                      (caseTypeName ?? '').isNotEmpty) {
-                    badgeLabels.add(caseTypeName!);
-                  }
-
-                  return DocumentPickerTile(
-                    doc: d,
-                    uploadedPath: existingPath,
-                    localFileName: localDoc?.fileName,
-                    requiredByLabels: badgeLabels,
-                    onFilePicked: (docCode, fileName, bytes) async {
-                      await draftProvider.attachDocument(
-                        docCode,
-                        fileName,
-                        bytes,
-                      );
-                    },
-                    onFileRemoved: (docCode) async {
-                      await draftProvider.removeDocument(docCode);
-                    },
-                    onReadLocalBytes: draftProvider.readLocalDocumentBytes,
-                  );
-                }),
+                    return DocumentPickerTile(
+                      doc: d,
+                      attachedDocuments: draftProvider.documentsForCode(d.documentCode),
+                      canAddMore: !draftProvider.isDocumentCapReached,
+                      requiredByLabels: badgeLabels,
+                      onFilePicked: draftProvider.attachDocument,
+                      onFileReplaced: draftProvider.replaceDocument,
+                      onDocumentRemoved: draftProvider.removeDocumentById,
+                      onReadLocalBytes: draftProvider.readLocalDocumentBytes,
+                    );
+                  }),
+                DocumentPickerTile(
+                  doc: DocumentMaster(
+                    id: 'other',
+                    documentCode: DraftProvider.otherDocumentCode,
+                    documentName: 'Other / Additional Documents',
+                    description: 'Optional supporting documents not listed above.',
+                    isRequired: false,
+                  ),
+                  attachedDocuments: draftProvider.documentsForCode(DraftProvider.otherDocumentCode),
+                  canAddMore: !draftProvider.isDocumentCapReached,
+                  onFilePicked: draftProvider.attachDocument,
+                  onFileReplaced: draftProvider.replaceDocument,
+                  onDocumentRemoved: draftProvider.removeDocumentById,
+                  onReadLocalBytes: draftProvider.readLocalDocumentBytes,
+                ),
+              ],
             ],
           ),
         ),

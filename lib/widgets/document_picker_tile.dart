@@ -6,25 +6,29 @@ import 'package:file_picker/file_picker.dart';
 import '../core/constants/app_colors.dart';
 import '../core/services/document_processor_service.dart';
 import '../models/document_master.dart';
+import '../models/supporting_document.dart';
+import '../providers/draft_provider.dart';
 import 'document_scanner_modal.dart';
 
 class DocumentPickerTile extends StatefulWidget {
   final DocumentMaster doc;
-  final String? uploadedPath;
-  final String? localFileName;
+  final List<SupportingDocument> attachedDocuments;
+  final bool canAddMore;
   final List<String> requiredByLabels;
-  final Function(String docCode, String fileName, List<int> bytes) onFilePicked;
-  final Function(String docCode)? onFileRemoved;
+  final Future<void> Function(String docCode, String fileName, List<int> bytes) onFilePicked;
+  final Future<void> Function(String documentId, String fileName, List<int> bytes)? onFileReplaced;
+  final Future<void> Function(String documentId)? onDocumentRemoved;
   final Future<Uint8List?> Function(String localPath)? onReadLocalBytes;
 
   const DocumentPickerTile({
     super.key,
     required this.doc,
-    this.uploadedPath,
-    this.localFileName,
+    this.attachedDocuments = const [],
+    this.canAddMore = true,
     this.requiredByLabels = const [],
     required this.onFilePicked,
-    this.onFileRemoved,
+    this.onFileReplaced,
+    this.onDocumentRemoved,
     this.onReadLocalBytes,
   });
 
@@ -34,36 +38,31 @@ class DocumentPickerTile extends StatefulWidget {
 
 class _DocumentPickerTileState extends State<DocumentPickerTile> {
   bool _isUploading = false;
-  String? _activeUploadingCode;
   String? _uploadError;
 
-  // Local cache for in-memory bytes and file names for instant preview
+  // Local cache for in-memory bytes keyed by localFilePath
   final Map<String, List<int>> _localByteCache = {};
-  final Map<String, String> _localFileNameCache = {};
 
-  Future<void> _handleUpload(String docCode, String fileName, List<int> bytes) async {
+  Future<void> _runWithErrorHandling(Future<void> Function() action) async {
     setState(() {
       _isUploading = true;
-      _activeUploadingCode = docCode;
       _uploadError = null;
-      _localByteCache[docCode] = bytes;
-      _localFileNameCache[docCode] = fileName;
     });
     try {
-      await widget.onFilePicked(docCode, fileName, bytes);
+      await action();
     } catch (e) {
       if (mounted) {
         final message = e is DocumentValidationException
             ? e.message
-            : 'Failed to process ${widget.doc.documentName}. Please try again.';
+            : e is DocumentLimitException
+                ? e.message
+                : 'Failed to process ${widget.doc.documentName}. Please try again.';
         setState(() {
-          _localByteCache.remove(docCode);
-          _localFileNameCache.remove(docCode);
           _uploadError = message;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(_uploadError!),
+            content: Text(message),
             backgroundColor: AppColors.dangerRed,
           ),
         );
@@ -72,13 +71,26 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
       if (mounted) {
         setState(() {
           _isUploading = false;
-          _activeUploadingCode = null;
         });
       }
     }
   }
 
-  Future<void> _pickFile(String docCode) async {
+  Future<void> _submitDocument(
+    String fileName,
+    List<int> bytes, {
+    String? replaceDocumentId,
+  }) async {
+    await _runWithErrorHandling(() async {
+      if (replaceDocumentId != null && widget.onFileReplaced != null) {
+        await widget.onFileReplaced!(replaceDocumentId, fileName, bytes);
+      } else {
+        await widget.onFilePicked(widget.doc.documentCode, fileName, bytes);
+      }
+    });
+  }
+
+  Future<void> _pickFile({String? replaceDocumentId}) async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['jpg', 'jpeg', 'png', 'heic', 'webp', 'pdf'],
@@ -92,7 +104,7 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
         bytes = await File(file.path!).readAsBytes();
       }
       if (bytes != null) {
-        await _handleUpload(docCode, file.name, bytes);
+        await _submitDocument(file.name, bytes, replaceDocumentId: replaceDocumentId);
       } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -104,58 +116,138 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
     }
   }
 
-  void _openScanner(String docCode) {
+  void _openScanner({String? replaceDocumentId}) {
     showDialog(
       context: context,
       builder: (context) => DocumentScannerModal(
         documentTitle: widget.doc.documentName,
-        onScanned: (fileName, bytes) async {
-          await _handleUpload(docCode, fileName, bytes);
-        },
+        onScanned: (fileName, bytes) => _submitDocument(
+          fileName,
+          bytes,
+          replaceDocumentId: replaceDocumentId,
+        ),
       ),
     );
   }
 
-  void _removeFile(String docCode, String titleLabel) {
+  Future<void> _removeDocument(SupportingDocument attached) async {
     setState(() {
-      _localByteCache.remove(docCode);
-      _localFileNameCache.remove(docCode);
+      _localByteCache.remove(attached.localFilePath);
       _uploadError = null;
     });
-    widget.onFileRemoved?.call(docCode);
+    await widget.onDocumentRemoved?.call(attached.id);
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text("Removed '$titleLabel'"),
+        content: Text("Removed '${attached.fileName}'"),
         backgroundColor: Colors.orange.shade800,
         duration: const Duration(seconds: 2),
       ),
     );
   }
 
-  Future<void> _viewFile(String docCode, String titleLabel, String? storagePath) async {
-    var bytes = _localByteCache[docCode];
-    if (bytes == null && storagePath != null && widget.onReadLocalBytes != null) {
-      final diskBytes = await widget.onReadLocalBytes!(storagePath);
+  Future<void> _viewFile(SupportingDocument attached) async {
+    var bytes = _localByteCache[attached.localFilePath];
+    if (bytes == null && widget.onReadLocalBytes != null) {
+      final diskBytes = await widget.onReadLocalBytes!(attached.localFilePath);
       if (diskBytes != null) {
         bytes = diskBytes;
-        _localByteCache[docCode] = diskBytes;
+        _localByteCache[attached.localFilePath] = diskBytes;
       }
     }
-    final fileName =
-        _localFileNameCache[docCode] ?? widget.localFileName ?? storagePath ?? "Document";
 
     if (!mounted) return;
     showDialog(
       context: context,
       builder: (context) => _DocumentPreviewDialog(
-        title: titleLabel,
-        fileName: fileName,
+        title: widget.doc.documentName,
+        fileName: attached.fileName,
         imageBytes: bytes != null ? Uint8List.fromList(bytes) : null,
-        storagePath: storagePath,
+        storagePath: attached.localFilePath,
         onRemove: () {
           Navigator.of(context).pop();
-          _removeFile(docCode, titleLabel);
+          _removeDocument(attached);
         },
+      ),
+    );
+  }
+
+  Widget _buildAttachedRow(SupportingDocument attached) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: AppColors.successGreen.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.successGreen.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.description, size: 16, color: AppColors.successGreen),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              attached.fileName,
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppColors.successGreen,
+                fontWeight: FontWeight.w600,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.visibility_outlined, size: 18, color: AppColors.primaryBlue),
+            tooltip: 'View',
+            padding: const EdgeInsets.all(4),
+            constraints: const BoxConstraints(),
+            onPressed: () => _viewFile(attached),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Replace',
+            onSelected: (value) {
+              if (value == 'scan') {
+                _openScanner(replaceDocumentId: attached.id);
+              } else if (value == 'upload') {
+                _pickFile(replaceDocumentId: attached.id);
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: 'scan',
+                child: Row(
+                  children: [
+                    Icon(Icons.camera_alt, size: 16, color: AppColors.primaryBlue),
+                    SizedBox(width: 8),
+                    Text("Scan Camera", style: TextStyle(fontSize: 12)),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'upload',
+                child: Row(
+                  children: [
+                    Icon(Icons.folder_open, size: 16, color: AppColors.primaryBlue),
+                    SizedBox(width: 8),
+                    Text("Choose File", style: TextStyle(fontSize: 12)),
+                  ],
+                ),
+              ),
+            ],
+            child: const Padding(
+              padding: EdgeInsets.all(4),
+              child: Icon(Icons.refresh, size: 18, color: AppColors.primaryBlue),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline, color: AppColors.dangerRed, size: 18),
+            tooltip: "Remove Document",
+            padding: const EdgeInsets.all(4),
+            constraints: const BoxConstraints(),
+            onPressed: () => _removeDocument(attached),
+          ),
+        ],
       ),
     );
   }
@@ -163,8 +255,8 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isUploaded = widget.uploadedPath != null && widget.uploadedPath!.isNotEmpty;
-    final cachedName = _localFileNameCache[widget.doc.documentCode];
+    final attachedCount = widget.attachedDocuments.length;
+    final isUploaded = attachedCount > 0;
 
     // Corner badges: identity doc is always mandatory; others show the
     // eligibility category / case type that asked for this document.
@@ -242,7 +334,7 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
           const SizedBox(height: 12),
 
           // Error message when upload failed
-          if (!isUploaded && _uploadError != null) ...[
+          if (_uploadError != null) ...[
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               margin: const EdgeInsets.only(bottom: 10),
@@ -266,129 +358,34 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
             ),
           ],
 
-          // Attached file name indicator when uploaded
-          if (isUploaded && cachedName != null) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(
-                color: AppColors.successGreen.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppColors.successGreen.withValues(alpha: 0.3)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.description, size: 14, color: AppColors.successGreen),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      cachedName,
-                      style: const TextStyle(fontSize: 11, color: AppColors.successGreen, fontWeight: FontWeight.bold),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          // Attached files list
+          if (isUploaded) ...[
+            for (final attached in widget.attachedDocuments) _buildAttachedRow(attached),
+            const SizedBox(height: 4),
           ],
 
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                isUploaded ? "File Attached" : "Status: Pending",
+                attachedCount == 0
+                    ? "Status: Pending"
+                    : attachedCount == 1
+                        ? "File Attached"
+                        : "$attachedCount Files Attached",
                 style: TextStyle(
                   fontSize: 11,
                   color: isUploaded ? AppColors.successGreen : AppColors.textSecondaryLight,
                   fontWeight: isUploaded ? FontWeight.w600 : FontWeight.normal,
                 ),
               ),
-              if (_isUploading && _activeUploadingCode == widget.doc.documentCode)
+              if (_isUploading)
                 const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-              else if (isUploaded)
-                // Action row for Uploaded State: View, Replace, Remove
-                Row(
-                  children: [
-                    // View Button
-                    ElevatedButton.icon(
-                      onPressed: () => _viewFile(widget.doc.documentCode, widget.doc.documentName, widget.uploadedPath),
-                      icon: const Icon(Icons.visibility_outlined, size: 14, color: Colors.white),
-                      label: const Text("View", style: TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primaryBlue,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        visualDensity: VisualDensity.compact,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-
-                    // Replace Popup Menu
-                    PopupMenuButton<String>(
-                      onSelected: (value) {
-                        if (value == 'scan') {
-                          _openScanner(widget.doc.documentCode);
-                        } else if (value == 'upload') {
-                          _pickFile(widget.doc.documentCode);
-                        }
-                      },
-                      itemBuilder: (context) => [
-                        const PopupMenuItem(
-                          value: 'scan',
-                          child: Row(
-                            children: [
-                              Icon(Icons.camera_alt, size: 16, color: AppColors.primaryBlue),
-                              SizedBox(width: 8),
-                              Text("Scan Camera", style: TextStyle(fontSize: 12)),
-                            ],
-                          ),
-                        ),
-                        const PopupMenuItem(
-                          value: 'upload',
-                          child: Row(
-                            children: [
-                              Icon(Icons.folder_open, size: 16, color: AppColors.primaryBlue),
-                              SizedBox(width: 8),
-                              Text("Choose File", style: TextStyle(fontSize: 12)),
-                            ],
-                          ),
-                        ),
-                      ],
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: AppColors.borderLight),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.refresh, size: 14, color: AppColors.primaryBlue),
-                            SizedBox(width: 4),
-                            Text("Replace", style: TextStyle(fontSize: 11, color: AppColors.primaryBlue, fontWeight: FontWeight.w600)),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-
-                    // Remove Button
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline, color: AppColors.dangerRed, size: 20),
-                      tooltip: "Remove Document",
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      onPressed: () => _removeFile(widget.doc.documentCode, widget.doc.documentName),
-                    ),
-                  ],
-                )
               else
-                // Action row for Pending State: Scan & Upload
                 Row(
                   children: [
                     OutlinedButton.icon(
-                      onPressed: () => _openScanner(widget.doc.documentCode),
+                      onPressed: widget.canAddMore ? () => _openScanner() : null,
                       icon: const Icon(Icons.camera_alt, size: 14),
                       label: const Text("Scan", style: TextStyle(fontSize: 12)),
                       style: OutlinedButton.styleFrom(
@@ -399,7 +396,7 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
                     ),
                     const SizedBox(width: 8),
                     ElevatedButton.icon(
-                      onPressed: () => _pickFile(widget.doc.documentCode),
+                      onPressed: widget.canAddMore ? () => _pickFile() : null,
                       icon: const Icon(Icons.folder_open, size: 14, color: Colors.white),
                       label: const Text("Upload", style: TextStyle(fontSize: 12, color: Colors.white)),
                       style: ElevatedButton.styleFrom(
