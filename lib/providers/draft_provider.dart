@@ -234,7 +234,7 @@ class DraftProvider extends ChangeNotifier {
     String fileName,
     List<int> bytes,
   ) async {
-    final processed = await _documentProcessor.processImage(
+    final processed = await _documentProcessor.processDocument(
       Uint8List.fromList(bytes),
       originalFileName: fileName,
     );

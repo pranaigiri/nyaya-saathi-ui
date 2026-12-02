@@ -18,6 +18,8 @@ class SupportingDocument {
     this.remoteStoragePath,
   });
 
+  bool get isPdf => mimeType == 'application/pdf';
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'documentCode': documentCode,

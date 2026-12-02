@@ -238,5 +238,32 @@ void main() {
       expect(updated.fileName, equals('replacement.jpg'));
       expect(store.files.containsKey(updated.localFilePath), isTrue);
     });
+
+    test('attachDocument caches valid PDF with application/pdf metadata across reload', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = _InMemoryLocalDocumentStore();
+      final repo = _ThrowIfUploadedRepository();
+      final provider = DraftProvider(appRepo: repo, documentStore: store);
+      await provider.startNewDraft();
+
+      final pdfBytes = Uint8List.fromList('%PDF-1.5\n%valid pdf content\n%%EOF'.codeUnits);
+      await provider.attachDocument('INCOME_CERT', 'income_cert.pdf', pdfBytes);
+
+      expect(repo.uploadCalled, isFalse);
+      expect(provider.draft!.supportingDocuments, hasLength(1));
+      final attached = provider.draft!.supportingDocuments.first;
+      expect(attached.fileName, equals('income_cert.pdf'));
+      expect(attached.mimeType, equals('application/pdf'));
+      expect(attached.fileSizeInBytes, equals(pdfBytes.length));
+      expect(store.files[attached.localFilePath], equals(pdfBytes));
+
+      final reloaded = DraftProvider(appRepo: repo, documentStore: store);
+      await reloaded.loadDraft();
+      expect(reloaded.draft!.supportingDocuments, hasLength(1));
+      final restored = reloaded.draft!.supportingDocuments.first;
+      expect(restored.fileName, equals('income_cert.pdf'));
+      expect(restored.mimeType, equals('application/pdf'));
+      expect(restored.fileSizeInBytes, equals(pdfBytes.length));
+    });
   });
 }

@@ -32,6 +32,7 @@ class ProcessedDocumentResult {
 /// and encodes JPEG targeting <= 1 MB inside a background isolate.
 class DocumentProcessorService {
   static const int maxRawBytes = 10 * 1024 * 1024; // 10 MB
+  static const int maxPdfBytes = 5 * 1024 * 1024; // 5 MB
   static const int targetMaxImageBytes = 1 * 1024 * 1024; // 1 MB
   static const int maxImageDimension = 1600;
 
@@ -92,6 +93,58 @@ class DocumentProcessorService {
     }
 
     return null;
+  }
+
+  /// Returns true when [bytes] starts with the `%PDF-` magic header.
+  static bool isPdfBytes(Uint8List bytes) {
+    return bytes.length >= 5 &&
+        bytes[0] == 0x25 && // %
+        bytes[1] == 0x50 && // P
+        bytes[2] == 0x44 && // D
+        bytes[3] == 0x46 && // F
+        bytes[4] == 0x2D; // -
+  }
+
+  /// Validates and processes a Supporting Document (image or PDF).
+  ///
+  /// PDFs must have valid `%PDF-` magic bytes and be <= 5 MB; they are cached
+  /// as-is with `application/pdf` and their original filename. Images are
+  /// delegated to [processImage].
+  Future<ProcessedDocumentResult> processDocument(
+    Uint8List rawBytes, {
+    required String originalFileName,
+  }) async {
+    if (rawBytes.isEmpty) {
+      throw const DocumentValidationException('Selected file is empty.');
+    }
+
+    final trimmedName = originalFileName.trim();
+    final hasPdfExtension = trimmedName.toLowerCase().endsWith('.pdf');
+
+    if (isPdfBytes(rawBytes)) {
+      if (rawBytes.length > maxPdfBytes) {
+        throw const DocumentValidationException(
+          'PDF exceeds the 5 MB maximum file size limit.',
+        );
+      }
+      final safePdfName = trimmedName.isEmpty
+          ? 'document.pdf'
+          : (hasPdfExtension ? trimmedName : '$trimmedName.pdf');
+      return ProcessedDocumentResult(
+        bytes: rawBytes,
+        fileName: safePdfName,
+        mimeType: 'application/pdf',
+        sizeInBytes: rawBytes.length,
+      );
+    }
+
+    if (hasPdfExtension) {
+      throw const DocumentValidationException(
+        'Invalid or corrupted PDF file. Please select a valid PDF document.',
+      );
+    }
+
+    return processImage(rawBytes, originalFileName: originalFileName);
   }
 
   /// Validates and compresses a raw image into a stripped JPEG <= 1 MB.

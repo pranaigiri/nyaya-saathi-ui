@@ -162,6 +162,8 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
       builder: (context) => _DocumentPreviewDialog(
         title: widget.doc.documentName,
         fileName: attached.fileName,
+        isPdf: attached.isPdf,
+        fileSizeInBytes: attached.fileSizeInBytes,
         imageBytes: bytes != null ? Uint8List.fromList(bytes) : null,
         storagePath: attached.localFilePath,
         onRemove: () {
@@ -183,7 +185,11 @@ class _DocumentPickerTileState extends State<DocumentPickerTile> {
       ),
       child: Row(
         children: [
-          const Icon(Icons.description, size: 16, color: AppColors.successGreen),
+          Icon(
+            attached.isPdf ? Icons.picture_as_pdf : Icons.description,
+            size: 16,
+            color: AppColors.successGreen,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -464,6 +470,8 @@ class _CornerBadgeData {
 class _DocumentPreviewDialog extends StatelessWidget {
   final String title;
   final String fileName;
+  final bool isPdf;
+  final int fileSizeInBytes;
   final Uint8List? imageBytes;
   final String? storagePath;
   final VoidCallback onRemove;
@@ -471,10 +479,22 @@ class _DocumentPreviewDialog extends StatelessWidget {
   const _DocumentPreviewDialog({
     required this.title,
     required this.fileName,
+    this.isPdf = false,
+    this.fileSizeInBytes = 0,
     this.imageBytes,
     this.storagePath,
     required this.onRemove,
   });
+
+  String _formatSize(int bytes) {
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+    }
+    if (bytes >= 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '$bytes B';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -529,8 +549,41 @@ class _DocumentPreviewDialog extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.all(12.0),
                 child: Center(
-                  child: imageBytes != null
-                      ? InteractiveViewer(
+                  child: isPdf
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.picture_as_pdf,
+                              size: 72,
+                              color: AppColors.dangerRed,
+                            ),
+                            const SizedBox(height: 14),
+                            const Text(
+                              'PDF Document Attached',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              fileName,
+                              style: const TextStyle(color: Colors.white70, fontSize: 13),
+                              textAlign: TextAlign.center,
+                            ),
+                            if (fileSizeInBytes > 0) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                _formatSize(fileSizeInBytes),
+                                style: const TextStyle(color: Colors.white54, fontSize: 12),
+                              ),
+                            ],
+                          ],
+                        )
+                      : imageBytes != null
+                          ? InteractiveViewer(
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(12),
                             child: Image.memory(

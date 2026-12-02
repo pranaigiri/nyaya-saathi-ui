@@ -109,6 +109,47 @@ void main() {
       expect(decoded!.width, equals(320));
       expect(decoded.height, equals(240));
     });
+
+    test('accepts valid PDF <= 5 MB with application/pdf mimeType and original .pdf filename', () async {
+      final pdfBytes = Uint8List.fromList('%PDF-1.4\n%sample pdf body\n%%EOF'.codeUnits);
+
+      final result = await processor.processDocument(
+        pdfBytes,
+        originalFileName: 'Income_Certificate.PDF',
+      );
+
+      expect(result.mimeType, equals('application/pdf'));
+      expect(result.fileName, equals('Income_Certificate.PDF'));
+      expect(result.sizeInBytes, equals(pdfBytes.length));
+      expect(result.bytes, equals(pdfBytes));
+    });
+
+    test('rejects spoofed .pdf extension with non-PDF magic bytes', () async {
+      final spoofedPdf = Uint8List.fromList([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
+
+      await expectLater(
+        () => processor.processDocument(spoofedPdf, originalFileName: 'fake.pdf'),
+        throwsA(isA<DocumentValidationException>().having(
+          (e) => e.message,
+          'message',
+          contains('PDF'),
+        )),
+      );
+    });
+
+    test('rejects PDF files larger than 5 MB with clear 5 MB error message', () async {
+      final oversizedPdf = Uint8List(5 * 1024 * 1024 + 1);
+      oversizedPdf.setRange(0, 5, '%PDF-'.codeUnits);
+
+      await expectLater(
+        () => processor.processDocument(oversizedPdf, originalFileName: 'huge.pdf'),
+        throwsA(isA<DocumentValidationException>().having(
+          (e) => e.message,
+          'message',
+          contains('5 MB'),
+        )),
+      );
+    });
   });
 
   group('FileLocalDocumentStore', () {

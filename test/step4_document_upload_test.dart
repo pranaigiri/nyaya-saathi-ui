@@ -98,6 +98,7 @@ class _InMemoryLocalDocumentStore implements LocalDocumentStore {
 class _FakeFilePicker extends FilePicker {
   final Uint8List bytesToReturn;
   final String fileName;
+  List<String>? lastAllowedExtensions;
 
   _FakeFilePicker({required this.bytesToReturn, this.fileName = 'id.jpg'});
 
@@ -116,6 +117,7 @@ class _FakeFilePicker extends FilePicker {
     bool lockParentWindow = false,
     bool readSequential = false,
   }) async {
+    lastAllowedExtensions = allowedExtensions;
     return FilePickerResult([
       PlatformFile(
         name: fileName,
@@ -435,6 +437,118 @@ void main() {
       expect(find.text('4 / 5 attached'), findsOneWidget);
       expect(localStore.files, hasLength(4));
       expect(localDraftProvider.isDocumentCapReached, isFalse);
+    });
+
+    testWidgets('uploads valid PDF, preserves application/pdf metadata, and shows PDF preview', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final localStore = _InMemoryLocalDocumentStore();
+      final pdfBytes = Uint8List.fromList('%PDF-1.4\n%valid pdf\n%%EOF'.codeUnits);
+      final fakePicker = _FakeFilePicker(
+        bytesToReturn: pdfBytes,
+        fileName: 'income_proof.pdf',
+      );
+      FilePicker.platform = fakePicker;
+
+      final applyData = ApplyDataProvider(_FakeApplyRepositoryWithDoc());
+      final localDraftProvider = DraftProvider(
+        appRepo: _FailingUploadApplicationRepository(),
+        documentStore: localStore,
+      );
+      localDraftProvider.setApplyDataProvider(applyData);
+      await localDraftProvider.startNewDraft();
+      await localDraftProvider.updateCategory('cat-1', 'GEN', 'General');
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ApplyDataProvider>.value(value: applyData),
+            ChangeNotifierProvider<DraftProvider>.value(value: localDraftProvider),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Step4DocumentUploadScreen(onNext: () {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Upload').first);
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pumpAndSettle();
+
+      expect(fakePicker.lastAllowedExtensions, contains('pdf'));
+      expect(find.text('income_proof.pdf'), findsOneWidget);
+      expect(localDraftProvider.draft!.supportingDocuments, hasLength(1));
+      final attached = localDraftProvider.draft!.supportingDocuments.first;
+      expect(attached.mimeType, equals('application/pdf'));
+      expect(attached.fileSizeInBytes, equals(pdfBytes.length));
+
+      await tester.tap(find.byTooltip('View').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('PDF Document Attached'), findsOneWidget);
+      expect(find.text('Unable to render image preview'), findsNothing);
+    });
+
+    testWidgets('rejects spoofed .pdf and > 5 MB PDF with clear SnackBar errors', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final localStore = _InMemoryLocalDocumentStore();
+      FilePicker.platform = _FakeFilePicker(
+        bytesToReturn: Uint8List.fromList([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]),
+        fileName: 'spoofed.pdf',
+      );
+
+      final applyData = ApplyDataProvider(_FakeApplyRepositoryWithDoc());
+      final localDraftProvider = DraftProvider(
+        appRepo: _FailingUploadApplicationRepository(),
+        documentStore: localStore,
+      );
+      localDraftProvider.setApplyDataProvider(applyData);
+      await localDraftProvider.startNewDraft();
+      await localDraftProvider.updateCategory('cat-1', 'GEN', 'General');
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ApplyDataProvider>.value(value: applyData),
+            ChangeNotifierProvider<DraftProvider>.value(value: localDraftProvider),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Step4DocumentUploadScreen(onNext: () {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Upload').first);
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('valid PDF'), findsWidgets);
+      expect(localDraftProvider.draft!.supportingDocuments, isEmpty);
+      expect(localStore.files, isEmpty);
+
+      // Now try a > 5 MB PDF
+      final oversizedPdf = Uint8List(5 * 1024 * 1024 + 1);
+      oversizedPdf.setRange(0, 5, '%PDF-'.codeUnits);
+      FilePicker.platform = _FakeFilePicker(
+        bytesToReturn: oversizedPdf,
+        fileName: 'too_big.pdf',
+      );
+
+      await tester.tap(find.text('Upload').first);
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('5 MB'), findsWidgets);
+      expect(localDraftProvider.draft!.supportingDocuments, isEmpty);
+      expect(localStore.files, isEmpty);
     });
   });
 }
