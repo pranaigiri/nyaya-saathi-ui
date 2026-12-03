@@ -7,17 +7,18 @@ import 'package:nyaya_saathi/core/services/local_document_store.dart';
 import 'package:nyaya_saathi/data/repositories/application_repository.dart';
 import 'package:nyaya_saathi/data/repositories/local_apply_repository.dart';
 import 'package:nyaya_saathi/models/draft_application_model.dart';
+import 'package:nyaya_saathi/models/supporting_document.dart';
 import 'package:nyaya_saathi/providers/draft_provider.dart';
 
 class _ThrowIfUploadedRepository extends ApplicationRepository {
   bool uploadCalled = false;
 
   @override
-  Future<String> uploadDocument({
+  Future<String> uploadSupportingDocument({
     required String draftUuid,
-    required String docCode,
-    required String fileName,
-    required List<int> bytes,
+    required SupportingDocument document,
+    required Uint8List bytes,
+    void Function(double progress)? onProgress,
   }) async {
     uploadCalled = true;
     throw Exception('Step 4 must not upload to cloud storage');

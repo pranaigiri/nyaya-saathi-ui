@@ -1,0 +1,13 @@
+project_id = "nyaya-saathi"
+
+[storage]
+enabled = true
+file_size_limit = "50MiB"
+
+[storage.buckets.legal-documents]
+public = false
+file_size_limit = "5MiB"
+allowed_mime_types = ["image/jpeg", "image/png", "application/pdf"]
+
+[functions.cleanup-orphan-drafts]
+verify_jwt = false

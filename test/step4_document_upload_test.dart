@@ -13,6 +13,7 @@ import 'package:nyaya_saathi/models/advocate.dart';
 import 'package:nyaya_saathi/models/case_type_master.dart';
 import 'package:nyaya_saathi/models/document_master.dart';
 import 'package:nyaya_saathi/models/legal_aid_category.dart';
+import 'package:nyaya_saathi/models/supporting_document.dart';
 import 'package:nyaya_saathi/models/taluka.dart';
 import 'package:nyaya_saathi/data/models/district.dart';
 import 'package:nyaya_saathi/data/models/gender_option.dart';
@@ -22,11 +23,11 @@ import 'package:nyaya_saathi/screens/apply_flow/step4_document_upload_screen.dar
 
 class _FailingUploadApplicationRepository extends ApplicationRepository {
   @override
-  Future<String> uploadDocument({
+  Future<String> uploadSupportingDocument({
     required String draftUuid,
-    required String docCode,
-    required String fileName,
-    required List<int> bytes,
+    required SupportingDocument document,
+    required Uint8List bytes,
+    void Function(double progress)? onProgress,
   }) async {
     throw Exception('Storage unavailable');
   }

@@ -818,24 +818,6 @@ class ApplicationRepository {
     return path;
   }
 
-  /// Upload a document to Supabase storage
-  Future<String> uploadDocument({
-    required String draftUuid,
-    required String docCode,
-    required String fileName,
-    required List<int> bytes,
-  }) async {
-    final path = 'draft-uploads/$draftUuid/$docCode.jpg';
-    await _client.storage
-        .from('legal-documents')
-        .uploadBinary(
-          path,
-          Uint8List.fromList(bytes),
-          fileOptions: const FileOptions(upsert: true),
-        );
-    return path;
-  }
-
   /// Request a change of assigned advocate
   Future<bool> requestAdvocateChange({
     required String applicationId,
