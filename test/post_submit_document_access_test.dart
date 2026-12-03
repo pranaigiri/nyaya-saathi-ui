@@ -805,6 +805,145 @@ void main() {
         expect(text, contains('Income Certificate'));
       },
     );
+
+    testWidgets(
+      'background unmasking failure surfaces mapped ApplicationException message and allows retry recovery',
+      (tester) async {
+        final maskedApp = LegalAidApplication(
+          id: 'app-unmask-err-1',
+          trackingNumber: 'SK-GTK-26-00940',
+          applicantFullName: 'Pema Dorjee',
+          applicantPhoneNumber: '9876543210',
+          status: 'SUBMITTED',
+          createdAt: '2026-12-01T10:00:00Z',
+          updatedAt: '2026-12-01T10:00:00Z',
+          isDocumentsMasked: true,
+          supportingDocuments: const [
+            SupportingDocument(
+              id: 'doc-1',
+              documentCode: 'ID_PROOF',
+              documentName: 'Photo ID Proof',
+              fileName: '',
+              mimeType: 'image/jpeg',
+              fileSizeInBytes: 0,
+              localFilePath: '',
+              isMasked: true,
+            ),
+          ],
+        );
+
+        const mappedMessage =
+            'Unable to load supporting documents right now. Please try again.';
+        final repo = _FakeDetailDocumentRepository(
+          signedDocs: const [
+            SupportingDocument(
+              id: 'doc-1',
+              documentCode: 'ID_PROOF',
+              documentName: 'Photo ID Proof',
+              fileName: 'voter_id.jpg',
+              mimeType: 'image/jpeg',
+              fileSizeInBytes: 4096,
+              localFilePath: '',
+              remoteStoragePath: 'draft-uploads/d/f.jpg',
+              signedUrl: 'https://example.supabase.co/signed/f.jpg',
+              isMasked: false,
+            ),
+          ],
+          downloadedBytes: Uint8List(0),
+          signedUrlError: const ApplicationException(
+            code: 'TRY_AGAIN',
+            message: mappedMessage,
+          ),
+        );
+
+        await tester.pumpWidget(
+          _buildDetailTestWidget(
+            application: maskedApp,
+            isAuthenticated: true,
+            repository: repo,
+            onExportPdf: (_, _) async {},
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(repo.signedUrlCallCount, 1);
+        expect(find.text(mappedMessage), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+        expect(find.text('View'), findsNothing);
+
+        // Clear the error so retry succeeds and unmasks Supporting Documents.
+        repo.signedUrlError = null;
+        await tester.scrollUntilVisible(
+          find.text('Retry'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(repo.signedUrlCallCount, 2);
+        expect(find.text(mappedMessage), findsNothing);
+        expect(find.text('Retry'), findsNothing);
+        expect(find.text('View'), findsOneWidget);
+        expect(find.textContaining('voter_id.jpg'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'background unmasking UNAUTHORIZED failure surfaces mapped message and Sign In action',
+      (tester) async {
+        final maskedApp = LegalAidApplication(
+          id: 'app-unmask-unauth-1',
+          trackingNumber: 'SK-GTK-26-00941',
+          applicantFullName: 'Pema Dorjee',
+          applicantPhoneNumber: '9876543210',
+          status: 'SUBMITTED',
+          createdAt: '2026-12-01T10:00:00Z',
+          updatedAt: '2026-12-01T10:00:00Z',
+          isDocumentsMasked: true,
+          supportingDocuments: const [
+            SupportingDocument(
+              id: 'doc-1',
+              documentCode: 'ID_PROOF',
+              documentName: 'Photo ID Proof',
+              fileName: '',
+              mimeType: 'image/jpeg',
+              fileSizeInBytes: 0,
+              localFilePath: '',
+              isMasked: true,
+            ),
+          ],
+        );
+
+        const mappedMessage = 'Please sign in again to view supporting documents.';
+        final repo = _FakeDetailDocumentRepository(
+          signedDocs: const [],
+          downloadedBytes: Uint8List(0),
+          signedUrlError: const ApplicationException(
+            code: 'UNAUTHORIZED',
+            message: mappedMessage,
+          ),
+        );
+
+        await tester.pumpWidget(
+          _buildDetailTestWidget(
+            application: maskedApp,
+            isAuthenticated: true,
+            repository: repo,
+            onExportPdf: (_, _) async {},
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(repo.signedUrlCallCount, 1);
+        expect(find.text(mappedMessage), findsOneWidget);
+        expect(find.text('Sign In'), findsOneWidget);
+        expect(find.text('Retry'), findsNothing);
+      },
+    );
   });
 }
 
@@ -900,7 +1039,7 @@ class _FakeDetailDocumentRepository extends ApplicationRepository {
   final List<SupportingDocument> signedDocs;
   final Uint8List downloadedBytes;
   final LegalAidApplication? detailApplication;
-  final ApplicationException? signedUrlError;
+  ApplicationException? signedUrlError;
   int signedUrlCallCount = 0;
 
   _FakeDetailDocumentRepository({

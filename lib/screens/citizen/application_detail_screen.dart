@@ -60,7 +60,10 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
   bool _isLoading = true;
   bool _isLoadingHistory = false;
   bool _isExportingPdf = false;
+  bool _isRetryingUnmask = false;
   String? _loadingDocumentId;
+  String? _unmaskError;
+  String? _unmaskErrorCode;
   String? _errorMessage;
   RealtimeChannel? _appRealtimeChannel;
   RealtimeChannel? _historyRealtimeChannel;
@@ -140,13 +143,54 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
     try {
       final signedDocs = await _repository.getSignedDocumentUrls(applicationId);
       if (signedDocs.isNotEmpty) {
+        if (mounted && (_unmaskError != null || _unmaskErrorCode != null)) {
+          setState(() {
+            _unmaskError = null;
+            _unmaskErrorCode = null;
+          });
+        }
         return target.copyWith(
           supportingDocuments: signedDocs,
           isDocumentsMasked: false,
         );
       }
-    } catch (_) {}
+      if (target.supportingDocuments.isNotEmpty && mounted) {
+        setState(() {
+          _unmaskError =
+              'Unable to load supporting documents. Please try again.';
+          _unmaskErrorCode = 'TRY_AGAIN';
+        });
+      }
+    } catch (e) {
+      final message = e is ApplicationException && e.message.isNotEmpty
+          ? e.message
+          : 'Unable to load supporting documents. Please try again.';
+      if (mounted) {
+        setState(() {
+          _unmaskError = message;
+          _unmaskErrorCode = e is ApplicationException ? e.code : null;
+        });
+      }
+    }
     return target;
+  }
+
+  Future<void> _retryUnmaskSupportingDocuments() async {
+    final app = _application;
+    if (app == null || app.id.isEmpty || _isRetryingUnmask) return;
+    setState(() {
+      _isRetryingUnmask = true;
+      _unmaskError = null;
+      _unmaskErrorCode = null;
+    });
+    final unmasked = await _unmaskSupportingDocuments(app, app.id);
+    if (!mounted) return;
+    setState(() {
+      _isRetryingUnmask = false;
+      if (!identical(unmasked, app)) {
+        _application = unmasked;
+      }
+    });
   }
 
   Future<void> _refreshApplicationSilently(String id) async {
@@ -947,67 +991,97 @@ For helpline support, dial 15100 (Toll-Free).
           ],
           if (isMaskedView) ...[
             const SizedBox(height: 14),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: (isDark ? AppColors.darkPrimary : AppColors.primaryBlue)
-                    .withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color:
-                      (isDark ? AppColors.darkPrimary : AppColors.primaryBlue)
-                          .withValues(alpha: 0.25),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+            Builder(
+              builder: (context) {
+                final showUnmaskError =
+                    isAuthenticated && _unmaskError != null;
+                final bannerColor = showUnmaskError
+                    ? AppColors.dangerRed
+                    : (isDark ? AppColors.darkPrimary : AppColors.primaryBlue);
+                final showSignInAction =
+                    !isAuthenticated || _unmaskErrorCode == 'UNAUTHORIZED';
+                return Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: bannerColor.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: bannerColor.withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        Icons.lock_outline_rounded,
-                        size: 16,
-                        color: isDark
-                            ? AppColors.darkPrimary
-                            : AppColors.primaryBlue,
+                      Row(
+                        children: [
+                          Icon(
+                            showUnmaskError
+                                ? Icons.error_outline_rounded
+                                : Icons.lock_outline_rounded,
+                            size: 16,
+                            color: bannerColor,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              isAuthenticated
+                                  ? (_unmaskError ??
+                                        'Supporting documents are masked in tracking view. Open this application from My Applications to view or download supporting documents.')
+                                  : 'Sign in to view supporting documents and generate the full Application PDF with supporting documents included.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 1.35,
+                                color: isDark
+                                    ? AppColors.textPrimaryDark
+                                    : AppColors.textPrimaryLight,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          isAuthenticated
-                              ? 'Supporting documents are masked in tracking view. Open this application from My Applications to view or download supporting documents.'
-                              : 'Sign in to view supporting documents and generate the full Application PDF with supporting documents included.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            height: 1.35,
-                            color: isDark
-                                ? AppColors.textPrimaryDark
-                                : AppColors.textPrimaryLight,
+                      if (showUnmaskError && !showSignInAction) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: _isRetryingUnmask
+                                ? null
+                                : _retryUnmaskSupportingDocuments,
+                            icon: _isRetryingUnmask
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.refresh_rounded, size: 16),
+                            label: const Text('Retry'),
                           ),
                         ),
-                      ),
+                      ],
+                      if (showSignInAction) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const LoginScreen(),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.login_rounded, size: 16),
+                            label: const Text('Sign In'),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
-                  if (!isAuthenticated) ...[
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const LoginScreen(),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.login_rounded, size: 16),
-                        label: const Text('Sign In'),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+                );
+              },
             ),
           ],
         ],
@@ -1109,6 +1183,49 @@ For helpline support, dial 15100 (Toll-Free).
     return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
   }
 
+  Future<Uint8List> _resolveAndDownloadDocumentBytes({
+    required String applicationId,
+    required SupportingDocument doc,
+    bool fetchSignedUrlIfMissing = false,
+  }) async {
+    String? signedUrl = doc.signedUrl;
+    if (fetchSignedUrlIfMissing && (signedUrl == null || signedUrl.isEmpty)) {
+      final signedDocs = await _repository.getSignedDocumentUrls(
+        applicationId,
+        documentId: doc.id,
+      );
+      final match =
+          signedDocs.where((d) => d.id == doc.id).firstOrNull ??
+          signedDocs.firstOrNull;
+      signedUrl = match?.signedUrl;
+    }
+
+    final docLabel = doc.displayLabel.isNotEmpty
+        ? doc.displayLabel
+        : doc.fileName;
+
+    if (signedUrl == null || signedUrl.isEmpty) {
+      throw ApplicationException(
+        code: 'TRY_AGAIN',
+        message: docLabel.isNotEmpty
+            ? 'Unable to generate a signed download URL for $docLabel.'
+            : 'Unable to generate a signed download URL.',
+      );
+    }
+
+    final bytes = await _repository.downloadDocumentBytes(signedUrl);
+    if (bytes == null || bytes.isEmpty) {
+      throw ApplicationException(
+        code: 'TRY_AGAIN',
+        message: docLabel.isNotEmpty
+            ? 'Unable to download supporting document: $docLabel.'
+            : 'Unable to download supporting document.',
+      );
+    }
+
+    return bytes;
+  }
+
   Future<void> _handlePreviewDocument(
     LegalAidApplication application,
     SupportingDocument doc,
@@ -1117,31 +1234,11 @@ For helpline support, dial 15100 (Toll-Free).
     setState(() => _loadingDocumentId = doc.id);
 
     try {
-      String? signedUrl = doc.signedUrl;
-      if (signedUrl == null || signedUrl.isEmpty) {
-        final signedDocs = await _repository.getSignedDocumentUrls(
-          application.id,
-          documentId: doc.id,
-        );
-        final match = signedDocs.where((d) => d.id == doc.id).firstOrNull ??
-            signedDocs.firstOrNull;
-        signedUrl = match?.signedUrl;
-      }
-
-      if (signedUrl == null || signedUrl.isEmpty) {
-        throw const ApplicationException(
-          code: 'TRY_AGAIN',
-          message: 'Unable to generate a signed download URL.',
-        );
-      }
-
-      final bytes = await _repository.downloadDocumentBytes(signedUrl);
-      if (bytes == null || bytes.isEmpty) {
-        throw const ApplicationException(
-          code: 'TRY_AGAIN',
-          message: 'Unable to download supporting document.',
-        );
-      }
+      final bytes = await _resolveAndDownloadDocumentBytes(
+        applicationId: application.id,
+        doc: doc,
+        fetchSignedUrlIfMissing: true,
+      );
 
       if (!mounted) return;
 
@@ -1369,30 +1466,10 @@ For helpline support, dial 15100 (Toll-Free).
           }).toList();
           effectiveApp = effectiveApp.copyWith(supportingDocuments: updatedDocs);
         }
-        readDocumentBytes = (doc) async {
-          final docLabel = doc.displayLabel.isNotEmpty
-              ? doc.displayLabel
-              : doc.fileName;
-          final url = doc.signedUrl;
-          if (url == null || url.isEmpty) {
-            throw ApplicationException(
-              code: 'TRY_AGAIN',
-              message: docLabel.isNotEmpty
-                  ? 'Unable to generate a signed download URL for $docLabel.'
-                  : 'Unable to generate a signed download URL.',
-            );
-          }
-          final bytes = await _repository.downloadDocumentBytes(url);
-          if (bytes == null || bytes.isEmpty) {
-            throw ApplicationException(
-              code: 'TRY_AGAIN',
-              message: docLabel.isNotEmpty
-                  ? 'Unable to download supporting document: $docLabel.'
-                  : 'Unable to download supporting document.',
-            );
-          }
-          return bytes;
-        };
+        readDocumentBytes = (doc) => _resolveAndDownloadDocumentBytes(
+          applicationId: effectiveApp.id,
+          doc: doc,
+        );
       }
 
       final bytes = await PdfGeneratorService.generateApplicationPdf(
