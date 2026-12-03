@@ -262,7 +262,7 @@ void main() {
             home: Scaffold(
               body: Step5ReviewSubmitScreen(
                 onBack: () {},
-                onExportPdf: (bytes, filename) async {
+                onPreviewApplicationPdf: (bytes, filename) async {
                   exportedBytes = bytes;
                   exportedFilename = filename;
                 },
@@ -332,7 +332,7 @@ void main() {
             home: Scaffold(
               body: Step5ReviewSubmitScreen(
                 onBack: () {},
-                onExportPdf: (_, _) async {
+                onPreviewApplicationPdf: (_, _) async {
                   throw Exception('Print service unavailable');
                 },
               ),

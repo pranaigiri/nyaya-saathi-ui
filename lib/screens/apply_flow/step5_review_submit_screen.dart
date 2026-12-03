@@ -11,6 +11,7 @@ import '../../providers/auth_provider.dart';
 import 'application_success_screen.dart';
 import '../../widgets/bottom_padding.dart';
 import '../../core/utils/number_extensions.dart';
+import '../../core/utils/supporting_document_utils.dart';
 import '../../data/repositories/application_repository.dart';
 import '../../models/document_master.dart';
 import '../../models/supporting_document.dart';
@@ -18,14 +19,15 @@ import '../../widgets/rate_limit_dialog.dart';
 
 class Step5ReviewSubmitScreen extends StatefulWidget {
   final VoidCallback onBack;
-  final Future<void> Function(Uint8List bytes, String filename)? onExportPdf;
+  final Future<void> Function(Uint8List bytes, String filename)?
+      onPreviewApplicationPdf;
   final Stream<Uint8List> Function(Uint8List pdfBytes, {double dpi})?
   pdfRasterizer;
 
   const Step5ReviewSubmitScreen({
     super.key,
     required this.onBack,
-    this.onExportPdf,
+    this.onPreviewApplicationPdf,
     this.pdfRasterizer,
   });
 
@@ -36,7 +38,7 @@ class Step5ReviewSubmitScreen extends StatefulWidget {
 class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
   bool _declarationAccepted = false;
   bool _isSubmitting = false;
-  bool _isExportingPdf = false;
+  bool _isGeneratingApplicationPdf = false;
   final DateTime _screenOpenedAt = DateTime.now();
 
   Future<void> _handlePreviewPdf(
@@ -44,8 +46,8 @@ class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
     DraftApplicationModel draft,
     List<DocumentMaster> docs,
   ) async {
-    if (_isExportingPdf) return;
-    setState(() => _isExportingPdf = true);
+    if (_isGeneratingApplicationPdf) return;
+    setState(() => _isGeneratingApplicationPdf = true);
 
     try {
       final documentLabels = <String, String>{
@@ -62,8 +64,8 @@ class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
       final safeId = draft.draftUuid.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
       final filename = 'SLSA_Draft_${safeId.isNotEmpty ? safeId : 'application'}.pdf';
 
-      if (widget.onExportPdf != null) {
-        await widget.onExportPdf!(bytes, filename);
+      if (widget.onPreviewApplicationPdf != null) {
+        await widget.onPreviewApplicationPdf!(bytes, filename);
       } else {
         await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename);
       }
@@ -78,7 +80,7 @@ class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
       );
     } finally {
       if (mounted) {
-        setState(() => _isExportingPdf = false);
+        setState(() => _isGeneratingApplicationPdf = false);
       }
     }
   }
@@ -244,7 +246,11 @@ class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
                     )
                   else if (draft.supportingDocuments.isNotEmpty)
                     ...draft.supportingDocuments.map((doc) {
-                      final label = _resolveDocumentLabel(doc.documentCode, docs);
+                      final label = resolveSupportingDocumentLabel(
+                        doc.documentCode,
+                        masterDocuments: docs,
+                        fallbackName: doc.documentName,
+                      );
                       final uploadState = draftProvider.uploadStateFor(doc.id);
                       return _buildSupportingDocumentTile(
                         doc: doc,
@@ -272,10 +278,10 @@ class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  onPressed: (_isExportingPdf || _isSubmitting)
+                  onPressed: (_isGeneratingApplicationPdf || _isSubmitting)
                       ? null
                       : () => _handlePreviewPdf(draftProvider, draft, docs),
-                  icon: _isExportingPdf
+                  icon: _isGeneratingApplicationPdf
                       ? const SizedBox(
                           height: 18,
                           width: 18,
@@ -283,7 +289,7 @@ class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
                         )
                       : const Icon(Icons.picture_as_pdf_outlined),
                   label: Text(
-                    _isExportingPdf
+                    _isGeneratingApplicationPdf
                         ? 'Generating Application PDF...'
                         : 'Preview / Download Application PDF',
                   ),
@@ -435,24 +441,6 @@ class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
     );
   }
 
-  String _resolveDocumentLabel(String docCode, List<DocumentMaster> docs) {
-    if (docCode == DraftProvider.otherDocumentCode) {
-      return 'Other Supporting Document';
-    }
-    for (final d in docs) {
-      if (d.documentCode == docCode) return d.documentName;
-    }
-    return docCode;
-  }
-
-  String _formatBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    }
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
-  }
-
   Widget _buildSupportingDocumentTile({
     required SupportingDocument doc,
     required String label,
@@ -508,7 +496,7 @@ class _Step5ReviewSubmitScreenState extends State<Step5ReviewSubmitScreen> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      '$label • ${_formatBytes(doc.fileSizeInBytes)}',
+                      '$label • ${formatByteSize(doc.fileSizeInBytes)}',
                       style: const TextStyle(
                         fontSize: 11,
                         color: AppColors.textSecondaryLight,

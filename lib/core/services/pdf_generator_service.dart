@@ -8,6 +8,7 @@ import '../../models/draft_application_model.dart';
 import '../../models/legal_aid_application.dart';
 import '../../models/supporting_document.dart';
 import '../utils/district_helper.dart';
+import '../utils/supporting_document_utils.dart';
 
 class PdfGeneratorService {
   static const int maxRasterizedPdfPages = 5;
@@ -57,10 +58,13 @@ class PdfGeneratorService {
             _buildRow("Relief Sought:", draft.reliefSought),
           pw.SizedBox(height: 10),
 
-          // Section 4: Attachments Summary
-          _buildSectionTitle("4. ATTACHMENTS"),
+          // Section 4: Supporting Documents Summary
+          _buildSectionTitle("4. SUPPORTING DOCUMENTS"),
           if (draft.supportingDocuments.isNotEmpty)
-            _buildAttachmentsTable(draft.supportingDocuments, documentLabels)
+            _buildSupportingDocumentsTable(
+              draft.supportingDocuments,
+              documentLabels,
+            )
           else if (draft.documentStoragePaths.isNotEmpty)
             ...draft.documentStoragePaths.keys.map(
               (code) => pw.Bullet(text: "Verified Document Upload: $code"),
@@ -107,14 +111,14 @@ class PdfGeneratorService {
       if (doc.isMasked) continue;
       final bytes = await readDocumentBytes(doc);
       if (bytes == null || bytes.isEmpty) continue;
-      final label = _resolveDocumentLabel(
+      final label = resolveSupportingDocumentLabel(
         doc.documentCode,
-        documentLabels,
+        documentLabels: documentLabels,
         fallbackName: doc.documentName,
       );
 
       if (!doc.isPdf) {
-        _appendImageAttachmentPage(
+        _appendImageSupportingDocumentPage(
           pdf: pdf,
           index: i + 1,
           doc: doc,
@@ -122,7 +126,7 @@ class PdfGeneratorService {
           imageBytes: bytes,
         );
       } else {
-        await _appendPdfAttachmentPages(
+        await _appendPdfSupportingDocumentPages(
           pdf: pdf,
           index: i + 1,
           doc: doc,
@@ -143,7 +147,7 @@ class PdfGeneratorService {
     }
   }
 
-  static pw.Widget _buildAttachmentsTable(
+  static pw.Widget _buildSupportingDocumentsTable(
     List<SupportingDocument> documents,
     Map<String, String> documentLabels,
   ) {
@@ -160,14 +164,14 @@ class PdfGeneratorService {
         pw.TableRow(
           children: [
             _tableCell(
-              _resolveDocumentLabel(
+              resolveSupportingDocumentLabel(
                 doc.documentCode,
-                documentLabels,
+                documentLabels: documentLabels,
                 fallbackName: doc.documentName,
               ),
             ),
             _tableCell(doc.fileName),
-            _tableCell(_formatBytes(doc.fileSizeInBytes)),
+            _tableCell(formatByteSize(doc.fileSizeInBytes)),
           ],
         ),
     ];
@@ -196,22 +200,22 @@ class PdfGeneratorService {
     );
   }
 
-  static void _appendImageAttachmentPage({
+  static void _appendImageSupportingDocumentPage({
     required pw.Document pdf,
     required int index,
     required SupportingDocument doc,
     required String label,
     required Uint8List imageBytes,
   }) {
-    _addFittedAttachmentPage(
+    _addFittedSupportingDocumentPage(
       pdf: pdf,
-      title: "Attachment $index: $label",
+      title: "Supporting Document $index: $label",
       doc: doc,
       imageBytes: imageBytes,
     );
   }
 
-  static Future<void> _appendPdfAttachmentPages({
+  static Future<void> _appendPdfSupportingDocumentPages({
     required pw.Document pdf,
     required int index,
     required SupportingDocument doc,
@@ -239,9 +243,9 @@ class PdfGeneratorService {
     for (var i = 0; i < pages.length; i++) {
       final pageNum = i + 1;
       final isLastTruncatedPage = isTruncated && i == pages.length - 1;
-      _addFittedAttachmentPage(
+      _addFittedSupportingDocumentPage(
         pdf: pdf,
-        title: "Attachment $index: $label (Page $pageNum)",
+        title: "Supporting Document $index: $label (Page $pageNum)",
         doc: doc,
         imageBytes: pages[i],
         footer: isLastTruncatedPage
@@ -272,7 +276,7 @@ class PdfGeneratorService {
     }
   }
 
-  static void _addFittedAttachmentPage({
+  static void _addFittedSupportingDocumentPage({
     required pw.Document pdf,
     required String title,
     required SupportingDocument doc,
@@ -287,10 +291,10 @@ class PdfGeneratorService {
         build: (context) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
-            _buildAttachmentPageHeader(
+            _buildSupportingDocumentPageHeader(
               title: title,
               subtitle:
-                  "${doc.fileName} (${_formatBytes(doc.fileSizeInBytes)})",
+                  "${doc.fileName} (${formatByteSize(doc.fileSizeInBytes)})",
             ),
             pw.SizedBox(height: 10),
             pw.Expanded(
@@ -308,7 +312,7 @@ class PdfGeneratorService {
     );
   }
 
-  static pw.Widget _buildAttachmentPageHeader({
+  static pw.Widget _buildSupportingDocumentPageHeader({
     required String title,
     required String subtitle,
   }) {
@@ -339,26 +343,6 @@ class PdfGeneratorService {
         ],
       ),
     );
-  }
-
-  static String _resolveDocumentLabel(
-    String docCode,
-    Map<String, String> documentLabels, {
-    String? fallbackName,
-  }) {
-    final mapped = documentLabels[docCode];
-    if (mapped != null && mapped.isNotEmpty) return mapped;
-    if (fallbackName != null && fallbackName.isNotEmpty) return fallbackName;
-    if (docCode == 'OTHER') return 'Other Supporting Document';
-    return docCode;
-  }
-
-  static String _formatBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    }
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
   }
 
   /// Generates a formatted SLSA A4 PDF for a submitted [LegalAidApplication],
@@ -446,11 +430,11 @@ class PdfGeneratorService {
             _buildRow("Assigned Advocate:", application.assignedAdvocateName!),
           pw.SizedBox(height: 10),
 
-          // Section 4: Attachments
-          _buildSectionTitle("4. ATTACHMENTS"),
+          // Section 4: Supporting Documents
+          _buildSectionTitle("4. SUPPORTING DOCUMENTS"),
           if (application.isDocumentsMasked)
             pw.Text(
-              "Supporting documents are hidden in unauthenticated tracking mode. Sign in to view or export attached documents.",
+              "Supporting documents are hidden in Masked Tracking View. Sign in to view or download supporting documents.",
               style: pw.TextStyle(
                 fontSize: 9,
                 fontStyle: pw.FontStyle.italic,
@@ -458,7 +442,7 @@ class PdfGeneratorService {
               ),
             )
           else if (application.supportingDocuments.isNotEmpty)
-            _buildAttachmentsTable(
+            _buildSupportingDocumentsTable(
               application.supportingDocuments,
               documentLabels,
             )

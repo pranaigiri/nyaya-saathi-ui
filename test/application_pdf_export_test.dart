@@ -231,7 +231,7 @@ void main() {
 
   group('PdfGeneratorService.generateA4FormPdf', () {
     test(
-      'includes attachments summary table and appends image as fitted A4 page',
+      'includes supporting documents summary table and appends image as fitted A4 page',
       () async {
         final image = img.Image(width: 120, height: 80);
         img.fill(image, color: img.ColorRgb8(25, 80, 160));

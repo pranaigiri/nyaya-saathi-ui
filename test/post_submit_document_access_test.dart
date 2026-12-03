@@ -246,8 +246,8 @@ void main() {
     });
   });
 
-  group('PdfGeneratorService.generateApplicationPdf with attachments & masking', () {
-    test('includes attachments table and appends attachment pages when unmasked', () async {
+  group('PdfGeneratorService.generateApplicationPdf with supporting documents & masking', () {
+    test('includes supporting documents table and appends supporting document pages when unmasked', () async {
       final image = img.Image(width: 80, height: 60);
       img.fill(image, color: img.ColorRgb8(20, 100, 180));
       final jpegBytes = Uint8List.fromList(img.encodeJpg(image));
@@ -286,7 +286,7 @@ void main() {
       expect(text, contains('voter_id.jpg'));
     });
 
-    test('omits attachment pages and skips readDocumentBytes when application is masked', () async {
+    test('omits supporting document pages and skips readDocumentBytes when application is masked', () async {
       var readCalled = false;
       final app = LegalAidApplication(
         id: 'app-pdf-2',

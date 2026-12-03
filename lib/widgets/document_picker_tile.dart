@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import '../core/constants/app_colors.dart';
 import '../core/services/document_processor_service.dart';
+import '../core/utils/supporting_document_utils.dart';
 import '../models/document_master.dart';
 import '../models/supporting_document.dart';
 import '../providers/draft_provider.dart';
@@ -486,16 +487,6 @@ class _DocumentPreviewDialog extends StatelessWidget {
     required this.onRemove,
   });
 
-  String _formatSize(int bytes) {
-    if (bytes >= 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
-    }
-    if (bytes >= 1024) {
-      return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    }
-    return '$bytes B';
-  }
-
   @override
   Widget build(BuildContext context) {
     return Dialog(
@@ -576,7 +567,7 @@ class _DocumentPreviewDialog extends StatelessWidget {
                             if (fileSizeInBytes > 0) ...[
                               const SizedBox(height: 4),
                               Text(
-                                _formatSize(fileSizeInBytes),
+                                formatByteSize(fileSizeInBytes),
                                 style: const TextStyle(color: Colors.white54, fontSize: 12),
                               ),
                             ],
