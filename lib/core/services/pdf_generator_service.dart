@@ -82,34 +82,56 @@ class PdfGeneratorService {
     );
 
     if (readDocumentBytes != null) {
-      for (var i = 0; i < draft.supportingDocuments.length; i++) {
-        final doc = draft.supportingDocuments[i];
-        final bytes = await readDocumentBytes(doc);
-        if (bytes == null || bytes.isEmpty) continue;
-        final label = _resolveDocumentLabel(doc.documentCode, documentLabels);
-
-        if (!doc.isPdf) {
-          _appendImageAttachmentPage(
-            pdf: pdf,
-            index: i + 1,
-            doc: doc,
-            label: label,
-            imageBytes: bytes,
-          );
-        } else {
-          await _appendPdfAttachmentPages(
-            pdf: pdf,
-            index: i + 1,
-            doc: doc,
-            label: label,
-            pdfBytes: bytes,
-            rasterizer: pdfRasterizer ?? _defaultPdfRasterizer,
-          );
-        }
-      }
+      await _appendSupportingDocumentPages(
+        pdf: pdf,
+        documents: draft.supportingDocuments,
+        documentLabels: documentLabels,
+        readDocumentBytes: readDocumentBytes,
+        pdfRasterizer: pdfRasterizer,
+      );
     }
 
     return pdf.save();
+  }
+
+  static Future<void> _appendSupportingDocumentPages({
+    required pw.Document pdf,
+    required List<SupportingDocument> documents,
+    required Map<String, String> documentLabels,
+    required Future<Uint8List?> Function(SupportingDocument doc)
+        readDocumentBytes,
+    Stream<Uint8List> Function(Uint8List pdfBytes, {double dpi})? pdfRasterizer,
+  }) async {
+    for (var i = 0; i < documents.length; i++) {
+      final doc = documents[i];
+      if (doc.isMasked) continue;
+      final bytes = await readDocumentBytes(doc);
+      if (bytes == null || bytes.isEmpty) continue;
+      final label = _resolveDocumentLabel(
+        doc.documentCode,
+        documentLabels,
+        fallbackName: doc.documentName,
+      );
+
+      if (!doc.isPdf) {
+        _appendImageAttachmentPage(
+          pdf: pdf,
+          index: i + 1,
+          doc: doc,
+          label: label,
+          imageBytes: bytes,
+        );
+      } else {
+        await _appendPdfAttachmentPages(
+          pdf: pdf,
+          index: i + 1,
+          doc: doc,
+          label: label,
+          pdfBytes: bytes,
+          rasterizer: pdfRasterizer ?? _defaultPdfRasterizer,
+        );
+      }
+    }
   }
 
   static Stream<Uint8List> _defaultPdfRasterizer(
@@ -137,7 +159,13 @@ class PdfGeneratorService {
       for (final doc in documents)
         pw.TableRow(
           children: [
-            _tableCell(_resolveDocumentLabel(doc.documentCode, documentLabels)),
+            _tableCell(
+              _resolveDocumentLabel(
+                doc.documentCode,
+                documentLabels,
+                fallbackName: doc.documentName,
+              ),
+            ),
             _tableCell(doc.fileName),
             _tableCell(_formatBytes(doc.fileSizeInBytes)),
           ],
@@ -315,10 +343,12 @@ class PdfGeneratorService {
 
   static String _resolveDocumentLabel(
     String docCode,
-    Map<String, String> documentLabels,
-  ) {
+    Map<String, String> documentLabels, {
+    String? fallbackName,
+  }) {
     final mapped = documentLabels[docCode];
     if (mapped != null && mapped.isNotEmpty) return mapped;
+    if (fallbackName != null && fallbackName.isNotEmpty) return fallbackName;
     if (docCode == 'OTHER') return 'Other Supporting Document';
     return docCode;
   }
@@ -334,8 +364,11 @@ class PdfGeneratorService {
   /// Generates a formatted SLSA A4 PDF for a submitted [LegalAidApplication],
   /// including its Tracking ID and submission date.
   static Future<Uint8List> generateApplicationPdf(
-    LegalAidApplication application,
-  ) async {
+    LegalAidApplication application, {
+    Map<String, String> documentLabels = const {},
+    Future<Uint8List?> Function(SupportingDocument doc)? readDocumentBytes,
+    Stream<Uint8List> Function(Uint8List pdfBytes, {double dpi})? pdfRasterizer,
+  }) async {
     final pdf = pw.Document();
     final formCode = _determineFormCode(
       application.categoryId,
@@ -411,12 +444,51 @@ class PdfGeneratorService {
           if (application.assignedAdvocateName != null &&
               application.assignedAdvocateName!.isNotEmpty)
             _buildRow("Assigned Advocate:", application.assignedAdvocateName!),
+          pw.SizedBox(height: 10),
+
+          // Section 4: Attachments
+          _buildSectionTitle("4. ATTACHMENTS"),
+          if (application.isDocumentsMasked)
+            pw.Text(
+              "Supporting documents are hidden in unauthenticated tracking mode. Sign in to view or export attached documents.",
+              style: pw.TextStyle(
+                fontSize: 9,
+                fontStyle: pw.FontStyle.italic,
+                color: PdfColors.grey700,
+              ),
+            )
+          else if (application.supportingDocuments.isNotEmpty)
+            _buildAttachmentsTable(
+              application.supportingDocuments,
+              documentLabels,
+            )
+          else
+            pw.Text(
+              "No supporting documents attached.",
+              style: pw.TextStyle(
+                fontSize: 9,
+                fontStyle: pw.FontStyle.italic,
+                color: PdfColors.grey700,
+              ),
+            ),
           pw.SizedBox(height: 20),
 
           _buildDeclarationBox(submissionDate),
         ],
       ),
     );
+
+    if (!application.isDocumentsMasked &&
+        readDocumentBytes != null &&
+        application.supportingDocuments.isNotEmpty) {
+      await _appendSupportingDocumentPages(
+        pdf: pdf,
+        documents: application.supportingDocuments,
+        documentLabels: documentLabels,
+        readDocumentBytes: readDocumentBytes,
+        pdfRasterizer: pdfRasterizer,
+      );
+    }
 
     return pdf.save();
   }

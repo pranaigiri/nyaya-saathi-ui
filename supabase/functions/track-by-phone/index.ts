@@ -5,6 +5,7 @@ import { hashWithPepper } from "../_shared/hash.ts";
 import { validatePhone } from "../_shared/validation.ts";
 import { getServiceRoleClient } from "../_shared/supabase_client.ts";
 import { checkRateLimit, logAttempt, extractClientIp } from "../_shared/rate_limit.ts";
+import { maskTrackingApplicationsList } from "../_shared/document_masking.ts";
 
 interface TrackRequestBody {
   phone?: unknown;
@@ -116,7 +117,8 @@ Deno.serve(async (req: Request) => {
     });
 
     // Returns uniform structure: empty array if none found, array of objects if found
-    return successResponse(data ?? []);
+    const maskedApps = maskTrackingApplicationsList(Array.isArray(data) ? data : []);
+    return successResponse(maskedApps);
   } catch (err) {
     console.error("Unhandled track error:", err);
     await logAttempt(supabase, {

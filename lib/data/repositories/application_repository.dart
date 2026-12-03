@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/advocate.dart';
@@ -51,7 +52,7 @@ class ApplicationRepository {
   SupabaseClient get _client => Supabase.instance.client;
 
   static const String _applicationSelectFields =
-      '*, legal_aid_category(category_name), case_type_master(case_type_name), advocate_master:assigned_advocate_id(*), applicant_district:applicant_district_id(district_name), current_district:current_district_id(district_name)';
+      '*, legal_aid_category(category_name), case_type_master(case_type_name), advocate_master:assigned_advocate_id(*), applicant_district:applicant_district_id(district_name), current_district:current_district_id(district_name), application_document(id, document_id, file_url, file_name, file_size_in_bytes, is_verified, uploaded_at, document_master(document_code, document_name))';
 
   /// Build normalized document payloads from uploaded Supporting Documents.
   List<Map<String, dynamic>> buildDocumentPayloads(DraftApplicationModel draft) {
@@ -101,6 +102,94 @@ class ApplicationRepository {
   }) async {
     final res = await _client.functions.invoke('submit-application', body: body);
     return res.data;
+  }
+
+  /// Invoke the `get-document-signed-url` Edge Function for authenticated document access.
+  Future<dynamic> invokeSignedUrlEdgeFunction({
+    required Map<String, dynamic> body,
+  }) async {
+    final res = await _client.functions.invoke(
+      'get-document-signed-url',
+      body: body,
+    );
+    return res.data;
+  }
+
+  /// Fetch short-lived signed download URLs for an authenticated owner or SLSA staff.
+  Future<List<SupportingDocument>> getSignedDocumentUrls(
+    String applicationId, {
+    String? documentId,
+  }) async {
+    final cleanAppId = applicationId.trim();
+    if (cleanAppId.isEmpty) {
+      throw const ApplicationException(
+        code: 'INVALID_INPUT',
+        message: 'Application ID is required.',
+      );
+    }
+
+    try {
+      final data = await invokeSignedUrlEdgeFunction(
+        body: {
+          'application_id': cleanAppId,
+          if (documentId != null && documentId.trim().isNotEmpty)
+            'document_id': documentId.trim(),
+        },
+      );
+
+      if (data is Map && data['error'] != null) {
+        final code = data['error'].toString();
+        final message =
+            data['message']?.toString() ?? _mapErrorCode(code);
+        throw ApplicationException(code: code, message: message);
+      }
+
+      if (data is Map && data['documents'] is List) {
+        return (data['documents'] as List)
+            .whereType<Map>()
+            .map(
+              (item) => SupportingDocument.fromJson(
+                Map<String, dynamic>.from(item),
+              ),
+            )
+            .toList();
+      }
+
+      return const [];
+    } on FunctionException catch (fe) {
+      final code = _extractErrorCode(fe.details, fe.status);
+      throw ApplicationException(code: code, message: _mapErrorCode(code));
+    } catch (e) {
+      if (e is ApplicationException) rethrow;
+      throw const ApplicationException(
+        code: 'TRY_AGAIN',
+        message: 'Unable to load supporting documents. Please try again.',
+      );
+    }
+  }
+
+  /// Download raw bytes from a short-lived signed document URL.
+  Future<Uint8List?> downloadDocumentBytes(String signedUrl) async {
+    final uri = Uri.tryParse(signedUrl.trim());
+    if (uri == null || !uri.hasScheme) return null;
+
+    final client = HttpClient();
+    try {
+      final request = await client.getUrl(uri);
+      final response = await request.close();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return null;
+      }
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in response) {
+        builder.add(chunk);
+      }
+      return builder.takeBytes();
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   /// Submit a new legal aid application from a draft.

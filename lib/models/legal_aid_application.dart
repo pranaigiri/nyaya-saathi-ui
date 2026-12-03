@@ -1,5 +1,6 @@
 import 'advocate.dart';
 import 'application_status.dart';
+import 'supporting_document.dart';
 
 class ApplicantDetailsAdapter {
   final LegalAidApplication _app;
@@ -55,6 +56,8 @@ class LegalAidApplication {
   final String? currentDistrictName;
   final String? assignedAdvocateName;
   final Advocate? assignedAdvocate;
+  final List<SupportingDocument> supportingDocuments;
+  final bool isDocumentsMasked;
 
   LegalAidApplication({
     required this.id,
@@ -92,6 +95,8 @@ class LegalAidApplication {
     this.currentDistrictName,
     this.assignedAdvocateName,
     this.assignedAdvocate,
+    this.supportingDocuments = const [],
+    this.isDocumentsMasked = false,
   });
 
   // Typed status enum getters
@@ -164,6 +169,20 @@ class LegalAidApplication {
         ? json['current_district']['district_name']?.toString()
         : (applicantDistName ?? json['district_name']?.toString());
 
+    final rawDocs =
+        json['application_document'] ?? json['supporting_documents'];
+    final docsMasked = json['documents_masked'] == true;
+    final parsedDocs = rawDocs is List
+        ? rawDocs
+            .whereType<Map>()
+            .map(
+              (item) => SupportingDocument.fromJson(
+                Map<String, dynamic>.from(item),
+              ),
+            )
+            .toList()
+        : const <SupportingDocument>[];
+
     return LegalAidApplication(
       id: json['id']?.toString() ?? '',
       trackingNumber: json['tracking_number']?.toString() ?? json['application_number']?.toString() ?? '',
@@ -208,6 +227,9 @@ class LegalAidApplication {
               ? json['advocate_master']['full_name']?.toString()
               : json['assigned_advocate_name']?.toString()),
       assignedAdvocate: advocate,
+      supportingDocuments: parsedDocs,
+      isDocumentsMasked:
+          docsMasked || parsedDocs.any((doc) => doc.isMasked),
     );
   }
 
@@ -247,6 +269,8 @@ class LegalAidApplication {
     String? currentDistrictName,
     String? assignedAdvocateName,
     Advocate? assignedAdvocate,
+    List<SupportingDocument>? supportingDocuments,
+    bool? isDocumentsMasked,
   }) {
     return LegalAidApplication(
       id: id ?? this.id,
@@ -284,6 +308,8 @@ class LegalAidApplication {
       currentDistrictName: currentDistrictName ?? this.currentDistrictName,
       assignedAdvocateName: assignedAdvocateName ?? this.assignedAdvocateName,
       assignedAdvocate: assignedAdvocate ?? this.assignedAdvocate,
+      supportingDocuments: supportingDocuments ?? this.supportingDocuments,
+      isDocumentsMasked: isDocumentsMasked ?? this.isDocumentsMasked,
     );
   }
 

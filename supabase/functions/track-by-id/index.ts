@@ -4,6 +4,7 @@ import { corsHeaders, handleCors } from "../_shared/cors.ts";
 import { hashWithPepper } from "../_shared/hash.ts";
 import { getServiceRoleClient } from "../_shared/supabase_client.ts";
 import { checkRateLimit, logAttempt, extractClientIp } from "../_shared/rate_limit.ts";
+import { maskTrackingApplication } from "../_shared/document_masking.ts";
 
 interface TrackByIdRequestBody {
   tracking_number?: unknown;
@@ -114,7 +115,7 @@ Deno.serve(async (req: Request) => {
       reason: data ? undefined : "Application not found",
     });
 
-    return successResponse(data);
+    return successResponse(data ? maskTrackingApplication(data) : null);
   } catch (err) {
     console.error("Unhandled track-by-id error:", err);
     await logAttempt(supabase, {

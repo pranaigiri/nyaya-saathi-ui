@@ -13,6 +13,7 @@ import '../../core/utils/phone_utils.dart';
 import '../../data/repositories/application_repository.dart';
 import '../../models/application_status.dart';
 import '../../models/legal_aid_application.dart';
+import '../../models/supporting_document.dart';
 import '../../providers/application_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/status_badge.dart';
@@ -59,6 +60,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
   bool _isLoading = true;
   bool _isLoadingHistory = false;
   bool _isExportingPdf = false;
+  String? _loadingDocumentId;
   String? _errorMessage;
   RealtimeChannel? _appRealtimeChannel;
   RealtimeChannel? _historyRealtimeChannel;
@@ -683,7 +685,13 @@ For helpline support, dial 15100 (Toll-Free).
             ),
             const SizedBox(height: 18),
 
-            // ── 6. PDF Action Card ──────────────────────────────────
+            // ── 6. Supporting Documents Card ─────────────────────────
+            if (application.supportingDocuments.isNotEmpty) ...[
+              _buildSupportingDocumentsCard(context, application, isDark),
+              const SizedBox(height: 18),
+            ],
+
+            // ── 7. PDF Action Card ──────────────────────────────────
             _buildPdfActionCard(context, application, isDark),
 
             // ── 7. Withdrawal Action Card (Active Applications only) ─
@@ -845,6 +853,352 @@ For helpline support, dial 15100 (Toll-Free).
   }
 
   // ──────────────────────────────────────────────────────────────────────────
+  // Supporting Documents Card (Authenticated Signed URLs vs Masked Tracking)
+  // ──────────────────────────────────────────────────────────────────────────
+  Widget _buildSupportingDocumentsCard(
+    BuildContext context,
+    LegalAidApplication application,
+    bool isDark,
+  ) {
+    final isAuthenticated = context.watch<AuthProvider>().isAuthenticated;
+    final isMaskedView = !isAuthenticated || application.isDocumentsMasked;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkSurface1 : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDark ? AppColors.borderDarkSubtle : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.folder_copy_outlined,
+                color: isDark ? AppColors.darkPrimary : AppColors.primaryBlue,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '3. SUPPORTING DOCUMENTS',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.6,
+                  color: isDark
+                      ? AppColors.textSecondaryDark
+                      : AppColors.textSecondaryLight,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < application.supportingDocuments.length; i++) ...[
+            if (i > 0) const Divider(height: 16),
+            _buildSupportingDocumentRow(
+              context,
+              application,
+              application.supportingDocuments[i],
+              isMaskedView: isMaskedView,
+              isDark: isDark,
+            ),
+          ],
+          if (isMaskedView) ...[
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: (isDark ? AppColors.darkPrimary : AppColors.primaryBlue)
+                    .withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color:
+                      (isDark ? AppColors.darkPrimary : AppColors.primaryBlue)
+                          .withValues(alpha: 0.25),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.lock_outline_rounded,
+                        size: 16,
+                        color: isDark
+                            ? AppColors.darkPrimary
+                            : AppColors.primaryBlue,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          isAuthenticated
+                              ? 'Supporting documents are masked in tracking view. Open this application from My Applications to view or download supporting documents.'
+                              : 'Sign in to view supporting documents and generate the full Application PDF with supporting documents included.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.35,
+                            color: isDark
+                                ? AppColors.textPrimaryDark
+                                : AppColors.textPrimaryLight,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (!isAuthenticated) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const LoginScreen(),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.login_rounded, size: 16),
+                        label: const Text('Sign In'),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSupportingDocumentRow(
+    BuildContext context,
+    LegalAidApplication application,
+    SupportingDocument doc, {
+    required bool isMaskedView,
+    required bool isDark,
+  }) {
+    final title = doc.displayLabel;
+    final isLoadingThis = _loadingDocumentId == doc.id;
+
+    return Row(
+      children: [
+        Icon(
+          doc.isPdf ? Icons.picture_as_pdf_outlined : Icons.image_outlined,
+          size: 20,
+          color: isDark ? AppColors.darkPrimary : AppColors.primaryBlue,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: isDark
+                      ? AppColors.textPrimaryDark
+                      : AppColors.textPrimaryLight,
+                ),
+              ),
+              if (!isMaskedView && doc.fileName.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  doc.fileSizeInBytes > 0
+                      ? '${doc.fileName} • ${_formatFileSize(doc.fileSizeInBytes)}'
+                      : doc.fileName,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: isDark
+                        ? AppColors.textSecondaryDark
+                        : AppColors.textSecondaryLight,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (isMaskedView)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: (doc.isVerified ? Colors.green : Colors.blueGrey)
+                  .withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              doc.isVerified ? 'Verified' : 'Uploaded',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: doc.isVerified
+                    ? Colors.green.shade700
+                    : (isDark
+                          ? AppColors.textSecondaryDark
+                          : AppColors.textSecondaryLight),
+              ),
+            ),
+          )
+        else
+          TextButton.icon(
+            onPressed: isLoadingThis
+                ? null
+                : () => _handlePreviewDocument(application, doc),
+            icon: isLoadingThis
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.visibility_outlined, size: 16),
+            label: const Text('View'),
+          ),
+      ],
+    );
+  }
+
+  String _formatFileSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  Future<void> _handlePreviewDocument(
+    LegalAidApplication application,
+    SupportingDocument doc,
+  ) async {
+    if (_loadingDocumentId != null) return;
+    setState(() => _loadingDocumentId = doc.id);
+
+    try {
+      String? signedUrl = doc.signedUrl;
+      if (signedUrl == null || signedUrl.isEmpty) {
+        final signedDocs = await _repository.getSignedDocumentUrls(
+          application.id,
+          documentId: doc.id,
+        );
+        final match = signedDocs.where((d) => d.id == doc.id).firstOrNull ??
+            signedDocs.firstOrNull;
+        signedUrl = match?.signedUrl;
+      }
+
+      if (signedUrl == null || signedUrl.isEmpty) {
+        throw const ApplicationException(
+          code: 'TRY_AGAIN',
+          message: 'Unable to generate a signed download URL.',
+        );
+      }
+
+      final bytes = await _repository.downloadDocumentBytes(signedUrl);
+      if (bytes == null || bytes.isEmpty) {
+        throw const ApplicationException(
+          code: 'TRY_AGAIN',
+          message: 'Unable to download supporting document.',
+        );
+      }
+
+      if (!mounted) return;
+
+      if (doc.isPdf) {
+        await _showDocumentPreviewDialog(
+          doc: doc,
+          child: SizedBox(
+            height: MediaQuery.of(context).size.height * 0.72,
+            child: PdfPreview(
+              build: (_) async => bytes,
+              canChangeOrientation: false,
+              canChangePageFormat: false,
+              allowSharing: true,
+            ),
+          ),
+        );
+      } else {
+        await _showDocumentPreviewDialog(
+          doc: doc,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.7,
+            ),
+            child: InteractiveViewer(
+              child: Image.memory(bytes, fit: BoxFit.contain),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e is ApplicationException
+                ? e.message
+                : 'Unable to open supporting document.',
+          ),
+          backgroundColor: AppColors.dangerRed,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _loadingDocumentId = null);
+      }
+    }
+  }
+
+  Future<void> _showDocumentPreviewDialog({
+    required SupportingDocument doc,
+    required Widget child,
+  }) {
+    final title = doc.fileName.isNotEmpty ? doc.fileName : doc.displayLabel;
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        child: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.of(ctx).pop(),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              child,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
   // PDF Action Card (Form PDF Export)
   // ──────────────────────────────────────────────────────────────────────────
   Widget _buildPdfActionCard(
@@ -954,11 +1308,40 @@ For helpline support, dial 15100 (Toll-Free).
 
   Future<void> _handleDownloadPdf(LegalAidApplication application) async {
     if (_isExportingPdf) return;
+    final isAuthenticated = context.read<AuthProvider>().isAuthenticated;
+    final isMaskedView = !isAuthenticated || application.isDocumentsMasked;
     setState(() => _isExportingPdf = true);
 
     try {
+      var effectiveApp = isMaskedView
+          ? application.copyWith(isDocumentsMasked: true)
+          : application;
+
+      Future<Uint8List?> Function(SupportingDocument doc)? readDocumentBytes;
+      if (!isMaskedView && effectiveApp.supportingDocuments.isNotEmpty) {
+        final signedDocs = await _repository.getSignedDocumentUrls(
+          effectiveApp.id,
+        );
+        if (signedDocs.isNotEmpty) {
+          final signedById = {for (final d in signedDocs) d.id: d};
+          final updatedDocs = effectiveApp.supportingDocuments.map((doc) {
+            final signed = signedById[doc.id];
+            return signed != null
+                ? doc.copyWith(signedUrl: signed.signedUrl)
+                : doc;
+          }).toList();
+          effectiveApp = effectiveApp.copyWith(supportingDocuments: updatedDocs);
+        }
+        readDocumentBytes = (doc) async {
+          final url = doc.signedUrl;
+          if (url == null || url.isEmpty) return null;
+          return _repository.downloadDocumentBytes(url);
+        };
+      }
+
       final bytes = await PdfGeneratorService.generateApplicationPdf(
-        application,
+        effectiveApp,
+        readDocumentBytes: readDocumentBytes,
       );
 
       final rawId = application.trackingNumber.isNotEmpty
