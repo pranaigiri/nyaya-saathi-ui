@@ -357,5 +357,17 @@
   "send_reset_link": "रीसेट लिंक भेजें",
   "forgot_password_sent_title": "रीसेट लिंक भेजा गया",
   "forgot_password_sent_body": "यदि उस ईमेल से कोई खाता मौजूद है, तो पासवर्ड रीसेट लिंक भेज दिया गया है। कृपया अपना इनबॉक्स और स्पैम फ़ोल्डर जांचें।",
-  "forgot_password_error_fallback": "रीसेट ईमेल भेजा नहीं जा सका। कृपया पुनः प्रयास करें।"
+  "forgot_password_error_fallback": "रीसेट ईमेल भेजा नहीं जा सका। कृपया पुनः प्रयास करें।",
+  "or": "या",
+  "sign_in_with_phone_otp": "फ़ोन OTP से साइन इन करें",
+  "sign_in_with_email_instead": "ईमेल और पासवर्ड से साइन इन करें",
+  "mobile_number_india": "मोबाइल नंबर (+91)",
+  "send_otp": "OTP भेजें",
+  "otp_sent_to": "{phone} पर OTP भेजा गया",
+  "enter_6_digit_otp": "6-अंकीय OTP",
+  "otp_hint": "6-अंकीय कोड दर्ज करें",
+  "verify_and_sign_in": "सत्यापित करें और साइन इन करें",
+  "resend_otp": "OTP पुनः भेजें",
+  "change_number": "बदलें",
+  "enter_valid_otp": "कृपया एक मान्य 6-अंकीय OTP दर्ज करें।"
 }

@@ -357,5 +357,17 @@
   "send_reset_link": "Send Reset Link",
   "forgot_password_sent_title": "Reset Link Sent",
   "forgot_password_sent_body": "If an account exists for that email, a password-reset link has been sent. Please check your inbox and spam folder.",
-  "forgot_password_error_fallback": "Could not send reset email. Please try again."
+  "forgot_password_error_fallback": "Could not send reset email. Please try again.",
+  "or": "OR",
+  "sign_in_with_phone_otp": "Sign in with Phone OTP",
+  "sign_in_with_email_instead": "Sign in with Email & Password instead",
+  "mobile_number_india": "Mobile Number (+91)",
+  "send_otp": "Send OTP",
+  "otp_sent_to": "OTP sent to {phone}",
+  "enter_6_digit_otp": "6-Digit OTP",
+  "otp_hint": "Enter 6-digit code",
+  "verify_and_sign_in": "Verify & Sign In",
+  "resend_otp": "Resend OTP",
+  "change_number": "Change",
+  "enter_valid_otp": "Please enter a valid 6-digit OTP."
 }

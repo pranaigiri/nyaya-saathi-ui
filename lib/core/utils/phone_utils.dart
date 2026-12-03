@@ -79,6 +79,14 @@ class PhoneUtils {
     );
   }
 
+  /// Normalizes and validates [phone] and returns an Indian E.164 string (`+91XXXXXXXXXX`),
+  /// or `null` if the number is invalid.
+  static String? toE164(String? phone) {
+    final result = validate(phone);
+    if (!result.isValid || result.normalized == null) return null;
+    return '+91${result.normalized!}';
+  }
+
   /// Masks a phone number displaying only the last 4 digits (e.g., "******1234").
   static String maskPhone(String? phone) {
     final clean = normalize(phone);

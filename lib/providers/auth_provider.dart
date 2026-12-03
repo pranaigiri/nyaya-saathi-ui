@@ -8,6 +8,12 @@ import '../core/utils/phone_utils.dart';
 import '../models/profile.dart';
 
 typedef ResetPasswordFn = Future<void> Function(String email);
+typedef SendPhoneOtpFn = Future<void> Function(String e164Phone);
+typedef VerifyPhoneOtpFn =
+    Future<AuthResponse> Function({
+      required String phone,
+      required String token,
+    });
 typedef SignUpFn =
     Future<AuthResponse> Function({
       required String email,
@@ -45,6 +51,8 @@ class AuthProvider extends ChangeNotifier {
       'Unable to complete authentication. Please try again.';
 
   final ResetPasswordFn? resetPasswordFn;
+  final SendPhoneOtpFn? sendPhoneOtpFn;
+  final VerifyPhoneOtpFn? verifyPhoneOtpFn;
   final SignUpFn? signUpFn;
   final CheckSignupEligibilityFn? checkSignupEligibilityFn;
   final Future<String> Function()? fetchProfileFn;
@@ -52,6 +60,8 @@ class AuthProvider extends ChangeNotifier {
 
   AuthProvider({
     this.resetPasswordFn,
+    this.sendPhoneOtpFn,
+    this.verifyPhoneOtpFn,
     this.signUpFn,
     this.checkSignupEligibilityFn,
     this.fetchProfileFn,
@@ -375,6 +385,111 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  String? _validateIndianE164(String phone) {
+    final validation = PhoneUtils.validate(phone);
+    if (!validation.isValid || validation.normalized == null) {
+      _errorMessage =
+          validation.reason ?? 'Please enter a valid 10-digit mobile number.';
+      notifyListeners();
+      return null;
+    }
+    return '+91${validation.normalized!}';
+  }
+
+  /// Send an SMS OTP to a valid Indian (+91) mobile number via Supabase Phone Auth.
+  Future<bool> sendPhoneOtp(String phone) async {
+    final e164Phone = _validateIndianE164(phone);
+    if (e164Phone == null) return false;
+
+    _isLoading = true;
+    _errorMessage = null;
+    _hasDuplicateRegistrationError = false;
+    notifyListeners();
+
+    try {
+      final sendOtp =
+          sendPhoneOtpFn ??
+          (targetPhone) =>
+              Supabase.instance.client.auth.signInWithOtp(phone: targetPhone);
+      await sendOtp(e164Phone);
+      _isLoading = false;
+      notifyListeners();
+      return true;
+    } on AuthException catch (e) {
+      _isLoading = false;
+      _errorMessage = _mapAuthError(e);
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _isLoading = false;
+      _errorMessage = _isNetworkError(e)
+          ? networkErrorMessage
+          : genericAuthErrorMessage;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Verify an SMS OTP for an Indian (+91) mobile number and load the citizen profile.
+  /// Returns `'citizen'`, `'non_citizen'`, or `'error'`.
+  Future<String> verifyPhoneOtp(String phone, String otp) async {
+    final e164Phone = _validateIndianE164(phone);
+    if (e164Phone == null) return 'error';
+
+    final cleanOtp = otp.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(cleanOtp)) {
+      _errorMessage = 'Please enter a valid 6-digit OTP.';
+      notifyListeners();
+      return 'error';
+    }
+
+    _isLoading = true;
+    _errorMessage = null;
+    _hasDuplicateRegistrationError = false;
+    notifyListeners();
+
+    try {
+      final verifyOtp =
+          verifyPhoneOtpFn ??
+          ({required String phone, required String token}) =>
+              Supabase.instance.client.auth.verifyOTP(
+                phone: phone,
+                token: token,
+                type: OtpType.sms,
+              );
+      await verifyOtp(phone: e164Phone, token: cleanOtp);
+
+      final result = await (fetchProfileFn ?? _fetchProfile)();
+      _isLoading = false;
+
+      if (result == 'citizen') {
+        (syncNotificationTokenFn ??
+            NotificationService.instance.syncTokenWithBackend)();
+      } else {
+        final failureMessage = result == 'non_citizen'
+            ? 'Access denied. Only citizens may use this application.'
+            : (_errorMessage ?? genericAuthErrorMessage);
+        await signOut(silent: true);
+        _errorMessage = failureMessage;
+      }
+
+      notifyListeners();
+      return result;
+    } on AuthException catch (e) {
+      _isLoading = false;
+      _errorMessage = _mapAuthError(e);
+      notifyListeners();
+      return 'error';
+    } catch (e) {
+      _isLoading = false;
+      _errorMessage = _isNetworkError(e)
+          ? networkErrorMessage
+          : genericAuthErrorMessage;
+      notifyListeners();
+      return 'error';
+    }
+  }
+
   /// Send a password-reset email via Supabase Auth.
   Future<bool> sendPasswordResetEmail(String email) async {
     _isLoading = true;
@@ -563,6 +678,11 @@ class AuthProvider extends ChangeNotifier {
     if (msg.contains('invalid login credentials') ||
         msg.contains('invalid_credentials')) {
       return 'Invalid email or password. Please try again.';
+    }
+    if (msg.contains('token has expired') ||
+        msg.contains('otp_expired') ||
+        (msg.contains('otp') && msg.contains('invalid'))) {
+      return 'Invalid or expired OTP. Please request a new code and try again.';
     }
     if (msg.contains('email not confirmed')) {
       return 'Please confirm your email address first.';
