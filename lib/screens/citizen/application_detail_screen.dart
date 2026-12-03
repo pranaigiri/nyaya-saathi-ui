@@ -1370,9 +1370,28 @@ For helpline support, dial 15100 (Toll-Free).
           effectiveApp = effectiveApp.copyWith(supportingDocuments: updatedDocs);
         }
         readDocumentBytes = (doc) async {
+          final docLabel = doc.displayLabel.isNotEmpty
+              ? doc.displayLabel
+              : doc.fileName;
           final url = doc.signedUrl;
-          if (url == null || url.isEmpty) return null;
-          return _repository.downloadDocumentBytes(url);
+          if (url == null || url.isEmpty) {
+            throw ApplicationException(
+              code: 'TRY_AGAIN',
+              message: docLabel.isNotEmpty
+                  ? 'Unable to generate a signed download URL for $docLabel.'
+                  : 'Unable to generate a signed download URL.',
+            );
+          }
+          final bytes = await _repository.downloadDocumentBytes(url);
+          if (bytes == null || bytes.isEmpty) {
+            throw ApplicationException(
+              code: 'TRY_AGAIN',
+              message: docLabel.isNotEmpty
+                  ? 'Unable to download supporting document: $docLabel.'
+                  : 'Unable to download supporting document.',
+            );
+          }
+          return bytes;
         };
       }
 
@@ -1392,11 +1411,15 @@ For helpline support, dial 15100 (Toll-Free).
       } else {
         await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename);
       }
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(context.tr('pdf_export_error')),
+          content: Text(
+            e is ApplicationException
+                ? e.message
+                : context.tr('pdf_export_error'),
+          ),
           backgroundColor: AppColors.dangerRed,
           behavior: SnackBarBehavior.floating,
         ),

@@ -616,7 +616,252 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'tapping Download Application PDF surfaces specific signed-URL proxy error message in SnackBar',
+      (tester) async {
+        final repo = _FakeDetailDocumentRepository(
+          signedDocs: const [],
+          downloadedBytes: Uint8List(0),
+          signedUrlError: const ApplicationException(
+            code: 'FORBIDDEN',
+            message:
+                'You are not authorized to access supporting documents for this application.',
+          ),
+        );
+
+        var exportCalled = false;
+        await _pumpAndTapExportPdf(
+          tester,
+          application: _buildUnmaskedApp(
+            id: 'app-pdf-err-1',
+            trackingNumber: 'SK-GTK-26-00931',
+          ),
+          repository: repo,
+          onExportPdf: (_, _) async {
+            exportCalled = true;
+          },
+        );
+
+        expect(exportCalled, isFalse);
+        expect(
+          find.text(
+            'You are not authorized to access supporting documents for this application.',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'tapping Download Application PDF surfaces explicit error when a Supporting Document is missing a signed URL',
+      (tester) async {
+        final repo = _FakeDetailDocumentRepository(
+          signedDocs: const [],
+          downloadedBytes: Uint8List(0),
+        );
+
+        var exportCalled = false;
+        await _pumpAndTapExportPdf(
+          tester,
+          application: _buildUnmaskedApp(
+            id: 'app-pdf-err-2',
+            trackingNumber: 'SK-GTK-26-00932',
+          ),
+          repository: repo,
+          onExportPdf: (_, _) async {
+            exportCalled = true;
+          },
+        );
+
+        expect(exportCalled, isFalse);
+        expect(
+          find.text(
+            'Unable to generate a signed download URL for Photo ID Proof.',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'tapping Download Application PDF surfaces explicit error when Supporting Document byte download fails',
+      (tester) async {
+        final repo = _FakeDetailDocumentRepository(
+          signedDocs: const [
+            SupportingDocument(
+              id: 'doc-1',
+              documentCode: 'ID_PROOF',
+              documentName: 'Photo ID Proof',
+              fileName: 'voter_id.jpg',
+              mimeType: 'image/jpeg',
+              fileSizeInBytes: 4096,
+              localFilePath: '',
+              remoteStoragePath: 'draft-uploads/d/f.jpg',
+              signedUrl: 'https://example.supabase.co/storage/v1/object/sign/legal-documents/f.jpg?token=abc',
+            ),
+          ],
+          downloadedBytes: Uint8List(0),
+        );
+
+        var exportCalled = false;
+        await _pumpAndTapExportPdf(
+          tester,
+          application: _buildUnmaskedApp(
+            id: 'app-pdf-err-3',
+            trackingNumber: 'SK-GTK-26-00933',
+          ),
+          repository: repo,
+          onExportPdf: (_, _) async {
+            exportCalled = true;
+          },
+        );
+
+        expect(exportCalled, isFalse);
+        expect(
+          find.text(
+            'Unable to download supporting document: Photo ID Proof.',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'authenticated owner exports Application PDF embedding all fetched Supporting Documents',
+      (tester) async {
+        final image = img.Image(width: 80, height: 60);
+        img.fill(image, color: img.ColorRgb8(20, 120, 180));
+        final jpegBytes = Uint8List.fromList(img.encodeJpg(image));
+
+        final repo = _FakeDetailDocumentRepository(
+          signedDocs: const [
+            SupportingDocument(
+              id: 'doc-1',
+              documentCode: 'ID_PROOF',
+              documentName: 'Photo ID Proof',
+              fileName: 'voter_id.jpg',
+              mimeType: 'image/jpeg',
+              fileSizeInBytes: 4096,
+              localFilePath: '',
+              remoteStoragePath: 'draft-uploads/d/f1.jpg',
+              signedUrl: 'https://example.supabase.co/signed/f1.jpg',
+            ),
+            SupportingDocument(
+              id: 'doc-2',
+              documentCode: 'INCOME_CERT',
+              documentName: 'Income Certificate',
+              fileName: 'income.jpg',
+              mimeType: 'image/jpeg',
+              fileSizeInBytes: 2048,
+              localFilePath: '',
+              remoteStoragePath: 'draft-uploads/d/f2.jpg',
+              signedUrl: 'https://example.supabase.co/signed/f2.jpg',
+            ),
+          ],
+          downloadedBytes: jpegBytes,
+        );
+
+        Uint8List? exportedPdf;
+        await _pumpAndTapExportPdf(
+          tester,
+          application: _buildUnmaskedApp(
+            id: 'app-pdf-multi-1',
+            trackingNumber: 'SK-GTK-26-00934',
+            supportingDocuments: const [
+              SupportingDocument(
+                id: 'doc-1',
+                documentCode: 'ID_PROOF',
+                documentName: 'Photo ID Proof',
+                fileName: 'voter_id.jpg',
+                mimeType: 'image/jpeg',
+                fileSizeInBytes: 4096,
+                localFilePath: '',
+                remoteStoragePath: 'draft-uploads/d/f1.jpg',
+              ),
+              SupportingDocument(
+                id: 'doc-2',
+                documentCode: 'INCOME_CERT',
+                documentName: 'Income Certificate',
+                fileName: 'income.jpg',
+                mimeType: 'image/jpeg',
+                fileSizeInBytes: 2048,
+                localFilePath: '',
+                remoteStoragePath: 'draft-uploads/d/f2.jpg',
+              ),
+            ],
+          ),
+          repository: repo,
+          onExportPdf: (bytes, _) async {
+            exportedPdf = bytes;
+          },
+        );
+
+        expect(repo.signedUrlCallCount, 1);
+        expect(exportedPdf, isNotNull);
+        expect(_extractPdfPageCount(exportedPdf!), 3);
+        final text = _extractPdfText(exportedPdf!);
+        expect(text, contains('Photo ID Proof'));
+        expect(text, contains('Income Certificate'));
+      },
+    );
   });
+}
+
+LegalAidApplication _buildUnmaskedApp({
+  required String id,
+  required String trackingNumber,
+  List<SupportingDocument> supportingDocuments = const [
+    SupportingDocument(
+      id: 'doc-1',
+      documentCode: 'ID_PROOF',
+      documentName: 'Photo ID Proof',
+      fileName: 'voter_id.jpg',
+      mimeType: 'image/jpeg',
+      fileSizeInBytes: 4096,
+      localFilePath: '',
+      remoteStoragePath: 'draft-uploads/d/f.jpg',
+    ),
+  ],
+}) {
+  return LegalAidApplication(
+    id: id,
+    trackingNumber: trackingNumber,
+    applicantFullName: 'Pema Dorjee',
+    applicantPhoneNumber: '9876543210',
+    status: 'SUBMITTED',
+    createdAt: '2026-12-01T10:00:00Z',
+    updatedAt: '2026-12-01T10:00:00Z',
+    isDocumentsMasked: false,
+    supportingDocuments: supportingDocuments,
+  );
+}
+
+Future<void> _pumpAndTapExportPdf(
+  WidgetTester tester, {
+  required LegalAidApplication application,
+  required ApplicationRepository repository,
+  required Future<void> Function(Uint8List bytes, String filename) onExportPdf,
+}) async {
+  await tester.pumpWidget(
+    _buildDetailTestWidget(
+      application: application,
+      isAuthenticated: true,
+      repository: repository,
+      onExportPdf: onExportPdf,
+    ),
+  );
+  await tester.pump();
+
+  final downloadBtn = find.byIcon(Icons.download_rounded);
+  await tester.scrollUntilVisible(
+    downloadBtn,
+    300,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await tester.tap(downloadBtn);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 100));
 }
 
 Widget _buildDetailTestWidget({
