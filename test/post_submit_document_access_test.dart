@@ -3,9 +3,12 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
 import 'package:nyaya_saathi/core/services/pdf_generator_service.dart';
 import 'package:nyaya_saathi/data/repositories/application_repository.dart';
+import 'package:nyaya_saathi/models/advocate.dart';
 import 'package:nyaya_saathi/models/legal_aid_application.dart';
 import 'package:nyaya_saathi/models/supporting_document.dart';
 import 'package:nyaya_saathi/providers/auth_provider.dart';
@@ -173,6 +176,73 @@ void main() {
           ),
         ),
       );
+    });
+
+    test(
+      'maps FunctionException 401/403/404/500 proxy failures to distinct user-facing messages',
+      () async {
+        final cases = <({int status, String expectedCode, Object? details})>[
+          (status: 401, expectedCode: 'UNAUTHORIZED', details: {'error': 'UNAUTHORIZED'}),
+          (status: 403, expectedCode: 'FORBIDDEN', details: null),
+          (status: 404, expectedCode: 'NOT_FOUND', details: '{"error":"NOT_FOUND"}'),
+          (status: 500, expectedCode: 'TRY_AGAIN', details: null),
+        ];
+
+        final messages = <String>{};
+        for (final c in cases) {
+          final repo = _ThrowingSignedUrlRepository(
+            FunctionException(status: c.status, details: c.details),
+          );
+          try {
+            await repo.getSignedDocumentUrls('app-1');
+            fail('Expected ApplicationException for status ${c.status}');
+          } on ApplicationException catch (e) {
+            expect(e.code, c.expectedCode);
+            expect(e.message.trim(), isNotEmpty);
+            messages.add(e.message);
+          }
+        }
+
+        expect(messages, hasLength(4));
+      },
+    );
+  });
+
+  group('ApplicationRepository.downloadDocumentBytes (cross-platform HTTP)', () {
+    test('downloads bytes via injected http.Client on 200 OK', () async {
+      final expectedBytes = Uint8List.fromList([1, 2, 3, 4, 5]);
+      final mockClient = MockClient((request) async {
+        expect(
+          request.url.toString(),
+          'https://example.supabase.co/storage/v1/object/sign/legal-documents/doc.pdf?token=xyz',
+        );
+        return http.Response.bytes(expectedBytes, 200);
+      });
+
+      final repo = ApplicationRepository(httpClient: mockClient);
+      final bytes = await repo.downloadDocumentBytes(
+        'https://example.supabase.co/storage/v1/object/sign/legal-documents/doc.pdf?token=xyz',
+      );
+
+      expect(bytes, expectedBytes);
+    });
+
+    test('returns null on non-2xx HTTP status or invalid URL', () async {
+      var called = false;
+      final mockClient = MockClient((_) async {
+        called = true;
+        return http.Response('Forbidden', 403);
+      });
+
+      final repo = ApplicationRepository(httpClient: mockClient);
+      expect(await repo.downloadDocumentBytes('not-a-valid-url'), isNull);
+      expect(called, isFalse);
+
+      expect(
+        await repo.downloadDocumentBytes('https://example.supabase.co/doc.pdf'),
+        isNull,
+      );
+      expect(called, isTrue);
     });
   });
 
@@ -406,6 +476,146 @@ void main() {
         expect(_extractPdfPageCount(exportedPdf!), 1);
       },
     );
+
+    testWidgets(
+      'authenticated owner opening masked application with assigned advocate unmasks Supporting Documents',
+      (tester) async {
+        const assignedAdvocate = Advocate(
+          id: 'adv-1',
+          fullName: 'Tenzing Bhutia',
+          enrollmentNumber: 'SK/2018/042',
+          primaryPhoneNumber: '9876500001',
+        );
+
+        final maskedWithAdvocate = LegalAidApplication(
+          id: 'app-adv-masked-1',
+          trackingNumber: 'SK-GTK-26-00920',
+          applicantFullName: 'Pema Dorjee',
+          applicantPhoneNumber: '9876543210',
+          status: 'ADVOCATE_ASSIGNED',
+          assignedAdvocateId: 'adv-1',
+          assignedAdvocateName: 'Tenzing Bhutia',
+          assignedAdvocate: assignedAdvocate,
+          createdAt: '2026-12-01T10:00:00Z',
+          updatedAt: '2026-12-01T10:00:00Z',
+          isDocumentsMasked: true,
+          supportingDocuments: const [
+            SupportingDocument(
+              id: 'doc-1',
+              documentCode: 'ID_PROOF',
+              documentName: 'Photo ID Proof',
+              fileName: '',
+              mimeType: 'image/jpeg',
+              fileSizeInBytes: 0,
+              localFilePath: '',
+              isMasked: true,
+            ),
+          ],
+        );
+
+        final unmaskedDetail = maskedWithAdvocate.copyWith(
+          isDocumentsMasked: false,
+          supportingDocuments: const [
+            SupportingDocument(
+              id: 'doc-1',
+              documentCode: 'ID_PROOF',
+              documentName: 'Photo ID Proof',
+              fileName: 'voter_id.jpg',
+              mimeType: 'image/jpeg',
+              fileSizeInBytes: 4096,
+              localFilePath: '',
+              remoteStoragePath: 'draft-uploads/d/f.jpg',
+              isMasked: false,
+            ),
+          ],
+        );
+
+        final repo = _FakeDetailDocumentRepository(
+          signedDocs: const [],
+          downloadedBytes: Uint8List(0),
+          detailApplication: unmaskedDetail,
+        );
+
+        await tester.pumpWidget(
+          _buildDetailTestWidget(
+            application: maskedWithAdvocate,
+            isAuthenticated: true,
+            repository: repo,
+            onExportPdf: (_, _) async {},
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(find.text('Photo ID Proof'), findsOneWidget);
+        expect(find.textContaining('voter_id.jpg'), findsOneWidget);
+        expect(find.text('View'), findsOneWidget);
+        expect(find.text('Uploaded'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'tapping View surfaces specific signed-URL proxy error message in SnackBar',
+      (tester) async {
+        final repo = _FakeDetailDocumentRepository(
+          signedDocs: const [],
+          downloadedBytes: Uint8List(0),
+          signedUrlError: const ApplicationException(
+            code: 'FORBIDDEN',
+            message:
+                'You are not authorized to access supporting documents for this application.',
+          ),
+        );
+
+        final app = LegalAidApplication(
+          id: 'app-err-1',
+          trackingNumber: 'SK-GTK-26-00930',
+          applicantFullName: 'Pema Dorjee',
+          applicantPhoneNumber: '9876543210',
+          status: 'SUBMITTED',
+          createdAt: '2026-12-01T10:00:00Z',
+          updatedAt: '2026-12-01T10:00:00Z',
+          isDocumentsMasked: false,
+          supportingDocuments: const [
+            SupportingDocument(
+              id: 'doc-1',
+              documentCode: 'ID_PROOF',
+              documentName: 'Photo ID Proof',
+              fileName: 'voter_id.jpg',
+              mimeType: 'image/jpeg',
+              fileSizeInBytes: 4096,
+              localFilePath: '',
+              remoteStoragePath: 'draft-uploads/d/f.jpg',
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          _buildDetailTestWidget(
+            application: app,
+            isAuthenticated: true,
+            repository: repo,
+            onExportPdf: (_, _) async {},
+          ),
+        );
+        await tester.pump();
+
+        await tester.scrollUntilVisible(
+          find.text('View'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text('View'));
+        await tester.pump();
+
+        expect(
+          find.text(
+            'You are not authorized to access supporting documents for this application.',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }
 
@@ -444,16 +654,20 @@ class _ToggleAuthProvider extends AuthProvider {
 class _FakeDetailDocumentRepository extends ApplicationRepository {
   final List<SupportingDocument> signedDocs;
   final Uint8List downloadedBytes;
+  final LegalAidApplication? detailApplication;
+  final ApplicationException? signedUrlError;
   int signedUrlCallCount = 0;
 
   _FakeDetailDocumentRepository({
     required this.signedDocs,
     required this.downloadedBytes,
+    this.detailApplication,
+    this.signedUrlError,
   });
 
   @override
   Future<LegalAidApplication?> getApplicationDetail(String applicationId) async {
-    return null;
+    return detailApplication;
   }
 
   @override
@@ -469,6 +683,9 @@ class _FakeDetailDocumentRepository extends ApplicationRepository {
     String? documentId,
   }) async {
     signedUrlCallCount++;
+    if (signedUrlError != null) {
+      throw signedUrlError!;
+    }
     return signedDocs;
   }
 
@@ -538,5 +755,18 @@ class _StubSignedUrlRepository extends ApplicationRepository {
   }) async {
     lastBody = body;
     return response;
+  }
+}
+
+class _ThrowingSignedUrlRepository extends ApplicationRepository {
+  final Object error;
+
+  _ThrowingSignedUrlRepository(this.error);
+
+  @override
+  Future<dynamic> invokeSignedUrlEdgeFunction({
+    required Map<String, dynamic> body,
+  }) async {
+    throw error;
   }
 }

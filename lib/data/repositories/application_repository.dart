@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/advocate.dart';
 import '../../models/legal_aid_application.dart';
@@ -49,6 +49,10 @@ class QuickApplyResult {
 }
 
 class ApplicationRepository {
+  final http.Client? httpClient;
+
+  ApplicationRepository({this.httpClient});
+
   SupabaseClient get _client => Supabase.instance.client;
 
   static const String _applicationSelectFields =
@@ -139,8 +143,10 @@ class ApplicationRepository {
 
       if (data is Map && data['error'] != null) {
         final code = data['error'].toString();
-        final message =
-            data['message']?.toString() ?? _mapErrorCode(code);
+        final rawMessage = data['message']?.toString().trim();
+        final message = (rawMessage != null && rawMessage.isNotEmpty)
+            ? rawMessage
+            : _mapErrorCode(code, action: 'document');
         throw ApplicationException(code: code, message: message);
       }
 
@@ -158,7 +164,10 @@ class ApplicationRepository {
       return const [];
     } on FunctionException catch (fe) {
       final code = _extractErrorCode(fe.details, fe.status);
-      throw ApplicationException(code: code, message: _mapErrorCode(code));
+      throw ApplicationException(
+        code: code,
+        message: _mapErrorCode(code, action: 'document'),
+      );
     } catch (e) {
       if (e is ApplicationException) rethrow;
       throw const ApplicationException(
@@ -173,22 +182,20 @@ class ApplicationRepository {
     final uri = Uri.tryParse(signedUrl.trim());
     if (uri == null || !uri.hasScheme) return null;
 
-    final client = HttpClient();
+    final client = httpClient ?? http.Client();
+    final ownsClient = httpClient == null;
     try {
-      final request = await client.getUrl(uri);
-      final response = await request.close();
+      final response = await client.get(uri);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return null;
       }
-      final builder = BytesBuilder(copy: false);
-      await for (final chunk in response) {
-        builder.add(chunk);
-      }
-      return builder.takeBytes();
+      return response.bodyBytes;
     } catch (_) {
       return null;
     } finally {
-      client.close(force: true);
+      if (ownsClient) {
+        client.close();
+      }
     }
   }
 
@@ -315,7 +322,7 @@ class ApplicationRepository {
       final retryMinutes = _extractRetryMinutes(fe.details);
       throw ApplicationException(
         code: code,
-        message: _mapErrorCode(code, retryMinutes),
+        message: _mapErrorCode(code, retryMinutes: retryMinutes),
         retryAfterMinutes: retryMinutes,
       );
     } catch (e, stack) {
@@ -408,7 +415,7 @@ class ApplicationRepository {
         code: code,
         message: code == 'CAPTCHA_REQUIRED'
             ? 'Security verification required to continue.'
-            : _mapErrorCode(code, retryMinutes),
+            : _mapErrorCode(code, retryMinutes: retryMinutes),
         retryAfterMinutes: retryMinutes,
         captchaData: captchaMap,
       );
@@ -498,7 +505,14 @@ class ApplicationRepository {
       } catch (_) {}
       if (details.contains('RATE_LIMITED')) return 'RATE_LIMITED';
       if (details.contains('INVALID_INPUT')) return 'INVALID_INPUT';
+      if (details.contains('UNAUTHORIZED')) return 'UNAUTHORIZED';
+      if (details.contains('FORBIDDEN')) return 'FORBIDDEN';
+      if (details.contains('NOT_FOUND')) return 'NOT_FOUND';
+      if (details.contains('TRY_AGAIN')) return 'TRY_AGAIN';
     }
+    if (status == 401) return 'UNAUTHORIZED';
+    if (status == 403) return 'FORBIDDEN';
+    if (status == 404) return 'NOT_FOUND';
     if (status == 429) return 'RATE_LIMITED';
     if (status == 400) return 'INVALID_INPUT';
     return 'TRY_AGAIN';
@@ -542,10 +556,10 @@ class ApplicationRepository {
   }
 
   static String _mapErrorCode(
-    String code, [
+    String code, {
     int retryMinutes = 10,
     String action = 'submission',
-  ]) {
+  }) {
     switch (code) {
       case 'RATE_LIMITED':
         if (action == 'track') {
@@ -554,6 +568,17 @@ class ApplicationRepository {
         return 'Submission limit reached for this phone number. Please wait $retryMinutes minutes before submitting again.';
       case 'INVALID_INPUT':
         return 'Please enter a valid 10-digit mobile number or tracking number.';
+      case 'UNAUTHORIZED':
+        return 'Your session has expired. Please sign in again to access supporting documents.';
+      case 'FORBIDDEN':
+        return 'You are not authorized to access supporting documents for this application.';
+      case 'NOT_FOUND':
+        return 'The requested application or supporting document was not found.';
+      case 'TRY_AGAIN':
+        if (action == 'document') {
+          return 'Unable to load supporting documents right now. Please try again.';
+        }
+        return 'Something went wrong. Please check your connection and try again.';
       default:
         return 'Something went wrong. Please check your connection and try again.';
     }
@@ -696,7 +721,7 @@ class ApplicationRepository {
         if (errCode == 'RATE_LIMITED') {
           throw ApplicationException(
             code: 'RATE_LIMITED',
-            message: _mapErrorCode(errCode, 10, 'track'),
+            message: _mapErrorCode(errCode, action: 'track'),
           );
         }
       }
@@ -705,7 +730,7 @@ class ApplicationRepository {
       if (code == 'RATE_LIMITED') {
         throw ApplicationException(
           code: 'RATE_LIMITED',
-          message: _mapErrorCode(code, 10, 'track'),
+          message: _mapErrorCode(code, action: 'track'),
         );
       }
     } catch (e) {

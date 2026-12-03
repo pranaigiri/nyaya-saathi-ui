@@ -80,7 +80,8 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
       _isLoading = false;
       _fetchStatusHistory(_application!.id);
       _setupRealtimeSubscription(_application!.id);
-      if (_application!.assignedAdvocate == null) {
+      if (_application!.assignedAdvocate == null ||
+          _application!.isDocumentsMasked) {
         _refreshApplicationSilently(_application!.id);
       }
     } else if (widget.trackingNumber != null &&
@@ -132,8 +133,26 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
     }
   }
 
+  Future<LegalAidApplication> _unmaskSupportingDocuments(
+    LegalAidApplication target,
+    String applicationId,
+  ) async {
+    try {
+      final signedDocs = await _repository.getSignedDocumentUrls(applicationId);
+      if (signedDocs.isNotEmpty) {
+        return target.copyWith(
+          supportingDocuments: signedDocs,
+          isDocumentsMasked: false,
+        );
+      }
+    } catch (_) {}
+    return target;
+  }
+
   Future<void> _refreshApplicationSilently(String id) async {
     try {
+      final isAuthenticated =
+          mounted && context.read<AuthProvider>().isAuthenticated;
       LegalAidApplication? app = await _repository.getApplicationDetail(id);
       if (app == null &&
           _application != null &&
@@ -145,10 +164,25 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
         );
       }
       if (app != null && mounted) {
+        if (app.isDocumentsMasked && isAuthenticated) {
+          app = await _unmaskSupportingDocuments(app, id);
+        }
+        if (!mounted) return;
         setState(() {
           _application = app;
         });
         return;
+      }
+      if (isAuthenticated &&
+          _application != null &&
+          _application!.isDocumentsMasked) {
+        final unmasked = await _unmaskSupportingDocuments(_application!, id);
+        if (!identical(unmasked, _application) && mounted) {
+          setState(() {
+            _application = unmasked;
+          });
+          return;
+        }
       }
       if (_application?.assignedAdvocateId != null &&
           _application?.assignedAdvocate == null) {
@@ -271,6 +305,9 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen>
           if (result.id.isNotEmpty) {
             _fetchStatusHistory(result.id);
             _setupRealtimeSubscription(result.id);
+            if (result.isDocumentsMasked) {
+              _refreshApplicationSilently(result.id);
+            }
           }
         }
       } else {
