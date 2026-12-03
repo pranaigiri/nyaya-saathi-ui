@@ -701,43 +701,61 @@ ALTER FUNCTION "public"."get_my_profile"() OWNER TO "postgres";
 
 CREATE OR REPLACE FUNCTION "public"."handle_new_user_signup"() RETURNS "trigger"
     LANGUAGE "plpgsql" SECURITY DEFINER
-    SET "search_path" TO ''
+    SET "search_path" TO 'public', 'pg_temp'
     AS $$
+DECLARE
+  v_raw_phone text;
+  v_norm_phone text;
 BEGIN
-    INSERT INTO public.profiles (
-        id,
-        full_name,
-        phone_number,
-        email,
-        user_type,
-        status
-    )
-    VALUES (
-        NEW.id,
-        COALESCE(
-            NEW.raw_user_meta_data ->> 'full_name',
-            NEW.raw_user_meta_data ->> 'name',
-            'Citizen'
-        ),
-        NULLIF(
-            COALESCE(
-                NEW.phone,
-                NEW.raw_user_meta_data ->> 'phone_number',
-                NEW.raw_user_meta_data ->> 'phone',
-                ''
-            ),
-            ''
-        ),
-        NEW.email,
-        'CITIZEN',
-        'ACTIVE'
-    )
-    ON CONFLICT (id) DO UPDATE
-    SET
-        email = COALESCE(EXCLUDED.email, public.profiles.email),
-        phone_number = COALESCE(EXCLUDED.phone_number, public.profiles.phone_number);
+  v_raw_phone := COALESCE(
+    NEW.phone,
+    NEW.raw_user_meta_data ->> 'phone_number',
+    NEW.raw_user_meta_data ->> 'phone'
+  );
+  v_norm_phone := public.normalize_phone_number(v_raw_phone);
 
-    RETURN NEW;
+  IF v_norm_phone IS NOT NULL THEN
+    -- Serialize concurrent signup attempts targeting the same normalized phone number.
+    PERFORM pg_advisory_xact_lock(hashtext('signup_phone_' || v_norm_phone));
+
+    IF EXISTS (
+      SELECT 1
+      FROM public.profiles p
+      WHERE p.id <> NEW.id
+        AND public.normalize_phone_number(p.phone_number) = v_norm_phone
+    ) THEN
+      RAISE EXCEPTION 'Phone number is already associated with an existing account'
+        USING ERRCODE = '23505',
+              CONSTRAINT = 'profiles_phone_number_key';
+    END IF;
+  END IF;
+
+  INSERT INTO public.profiles (
+    id,
+    full_name,
+    phone_number,
+    email,
+    user_type,
+    status
+  )
+  VALUES (
+    NEW.id,
+    COALESCE(
+      NULLIF(TRIM(NEW.raw_user_meta_data ->> 'full_name'), ''),
+      NULLIF(TRIM(NEW.raw_user_meta_data ->> 'name'), ''),
+      'Citizen'
+    ),
+    v_norm_phone,
+    NEW.email,
+    'CITIZEN',
+    'ACTIVE'
+  )
+  ON CONFLICT (id) DO UPDATE
+  SET
+    email = COALESCE(EXCLUDED.email, public.profiles.email),
+    phone_number = COALESCE(EXCLUDED.phone_number, public.profiles.phone_number);
+
+  RETURN NEW;
 END;
 $$;
 
@@ -1005,14 +1023,65 @@ $$;
 ALTER FUNCTION "public"."log_application_district_transfer"() OWNER TO "postgres";
 
 
-CREATE OR REPLACE FUNCTION "public"."submit_legal_aid_application"("p_application" "jsonb") RETURNS "jsonb"
+CREATE OR REPLACE FUNCTION "public"."normalize_phone_number"("p_phone" "text") RETURNS "text"
+    LANGUAGE "plpgsql" IMMUTABLE
+    SET "search_path" TO 'public', 'pg_temp'
+    AS $$
+DECLARE
+  v_clean text;
+BEGIN
+  IF p_phone IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  v_clean := REGEXP_REPLACE(p_phone, '\D', '', 'g');
+  IF v_clean = '' THEN
+    RETURN NULL;
+  END IF;
+
+  IF LENGTH(v_clean) > 10 AND LEFT(v_clean, 2) = '91' THEN
+    v_clean := SUBSTRING(v_clean FROM 3);
+  ELSIF LENGTH(v_clean) > 10 THEN
+    v_clean := RIGHT(v_clean, 10);
+  END IF;
+
+  RETURN v_clean;
+END;
+$$;
+
+
+ALTER FUNCTION "public"."normalize_phone_number"("p_phone" "text") OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."normalize_profile_phone_before_write"() RETURNS "trigger"
+    LANGUAGE "plpgsql"
+    SET "search_path" TO 'public', 'pg_temp'
+    AS $$
+BEGIN
+  NEW.phone_number := public.normalize_phone_number(NEW.phone_number);
+  RETURN NEW;
+END;
+$$;
+
+
+ALTER FUNCTION "public"."normalize_profile_phone_before_write"() OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."submit_legal_aid_application"("p_application" "jsonb", "p_documents" "jsonb" DEFAULT '[]'::"jsonb") RETURNS "jsonb"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO ''
-    AS $$
+    AS $_$
 DECLARE
     v_applicant_id uuid := auth.uid();
     v_new_id       uuid;
     v_result       jsonb;
+    v_doc          jsonb;
+    v_doc_code     text;
+    v_doc_id       uuid;
+    v_file_url     text;
+    v_file_name    text;
+    v_file_size    bigint;
+    v_doc_count    integer := 0;
 BEGIN
     INSERT INTO "public"."legal_aid_application" (
         "applicant_id",
@@ -1047,8 +1116,61 @@ BEGIN
     )
     RETURNING "id" INTO v_new_id;
 
-    -- Returned as SECURITY DEFINER: readable by the caller who just created
-    -- it, without opening the table to anonymous SELECTs.
+    IF p_documents IS NOT NULL AND jsonb_typeof(p_documents) = 'array' THEN
+        FOR v_doc IN SELECT value FROM jsonb_array_elements(p_documents)
+        LOOP
+            v_doc_count := v_doc_count + 1;
+            IF v_doc_count > 5 THEN
+                RAISE EXCEPTION 'Maximum of 5 supporting documents allowed per application';
+            END IF;
+
+            v_doc_code := COALESCE(NULLIF(BTRIM(v_doc->>'document_code'), ''), 'OTHER');
+            v_file_url := NULLIF(BTRIM(v_doc->>'file_url'), '');
+            v_file_name := NULLIF(BTRIM(v_doc->>'file_name'), '');
+            v_file_size := NULLIF(v_doc->>'file_size_in_bytes', '')::bigint;
+
+            IF v_file_url IS NULL OR v_file_name IS NULL THEN
+                RAISE EXCEPTION 'Document file_url and file_name are required';
+            END IF;
+
+            IF v_file_url !~ '^draft-uploads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.(jpg|jpeg|png|pdf)$' THEN
+                RAISE EXCEPTION 'Invalid document storage path';
+            END IF;
+
+            SELECT d."id"
+              INTO v_doc_id
+              FROM "public"."document_master" d
+             WHERE d."document_code" = v_doc_code
+             LIMIT 1;
+
+            IF v_doc_id IS NULL THEN
+                SELECT d."id"
+                  INTO v_doc_id
+                  FROM "public"."document_master" d
+                 WHERE d."document_code" = 'OTHER'
+                 LIMIT 1;
+            END IF;
+
+            IF v_doc_id IS NULL THEN
+                RAISE EXCEPTION 'Unknown document_code: %', v_doc_code;
+            END IF;
+
+            INSERT INTO "public"."application_document" (
+                "application_id",
+                "document_id",
+                "file_url",
+                "file_name",
+                "file_size_in_bytes"
+            ) VALUES (
+                v_new_id,
+                v_doc_id,
+                v_file_url,
+                v_file_name,
+                v_file_size
+            );
+        END LOOP;
+    END IF;
+
     SELECT to_jsonb(a)
       INTO v_result
       FROM "public"."legal_aid_application" a
@@ -1056,10 +1178,10 @@ BEGIN
 
     RETURN v_result;
 END;
-$$;
+$_$;
 
 
-ALTER FUNCTION "public"."submit_legal_aid_application"("p_application" "jsonb") OWNER TO "postgres";
+ALTER FUNCTION "public"."submit_legal_aid_application"("p_application" "jsonb", "p_documents" "jsonb") OWNER TO "postgres";
 
 
 CREATE OR REPLACE FUNCTION "public"."sync_user_type_from_admin_scope"() RETURNS "trigger"
@@ -1927,6 +2049,10 @@ CREATE OR REPLACE TRIGGER "trg_application_status_notification_update" AFTER UPD
 
 
 CREATE OR REPLACE TRIGGER "trg_enforce_application_update_invariants" BEFORE UPDATE ON "public"."legal_aid_application" FOR EACH ROW EXECUTE FUNCTION "public"."fn_enforce_application_update_invariants"();
+
+
+
+CREATE OR REPLACE TRIGGER "trg_normalize_profile_phone" BEFORE INSERT OR UPDATE OF "phone_number" ON "public"."profiles" FOR EACH ROW EXECUTE FUNCTION "public"."normalize_profile_phone_before_write"();
 
 
 
@@ -2840,10 +2966,24 @@ GRANT ALL ON FUNCTION "public"."log_application_district_transfer"() TO "service
 
 
 
-REVOKE ALL ON FUNCTION "public"."submit_legal_aid_application"("p_application" "jsonb") FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."submit_legal_aid_application"("p_application" "jsonb") TO "anon";
-GRANT ALL ON FUNCTION "public"."submit_legal_aid_application"("p_application" "jsonb") TO "authenticated";
-GRANT ALL ON FUNCTION "public"."submit_legal_aid_application"("p_application" "jsonb") TO "service_role";
+REVOKE ALL ON FUNCTION "public"."normalize_phone_number"("p_phone" "text") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."normalize_phone_number"("p_phone" "text") TO "anon";
+GRANT ALL ON FUNCTION "public"."normalize_phone_number"("p_phone" "text") TO "authenticated";
+GRANT ALL ON FUNCTION "public"."normalize_phone_number"("p_phone" "text") TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."normalize_profile_phone_before_write"() FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."normalize_profile_phone_before_write"() TO "anon";
+GRANT ALL ON FUNCTION "public"."normalize_profile_phone_before_write"() TO "authenticated";
+GRANT ALL ON FUNCTION "public"."normalize_profile_phone_before_write"() TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."submit_legal_aid_application"("p_application" "jsonb", "p_documents" "jsonb") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."submit_legal_aid_application"("p_application" "jsonb", "p_documents" "jsonb") TO "anon";
+GRANT ALL ON FUNCTION "public"."submit_legal_aid_application"("p_application" "jsonb", "p_documents" "jsonb") TO "authenticated";
+GRANT ALL ON FUNCTION "public"."submit_legal_aid_application"("p_application" "jsonb", "p_documents" "jsonb") TO "service_role";
 
 
 
@@ -3139,22 +3279,12 @@ with check (((bucket_id = 'legal-documents'::text) AND (split_part(name, '/'::te
 
 
 
-  create policy "anon_update_draft_documents"
-  on "storage"."objects"
-  as permissive
-  for update
-  to anon, authenticated
-using (((bucket_id = 'legal-documents'::text) AND (name ~~ 'draft-uploads/%'::text)))
-with check (((bucket_id = 'legal-documents'::text) AND (name ~~ 'draft-uploads/%'::text)));
-
-
-
   create policy "anon_upload_draft_documents"
   on "storage"."objects"
   as permissive
   for insert
   to anon, authenticated
-with check (((bucket_id = 'legal-documents'::text) AND (name ~~ 'draft-uploads/%'::text)));
+with check (((bucket_id = 'legal-documents'::text) AND (name ~ '^draft-uploads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.(jpg|jpeg|png|pdf)$'::text)));
 
 
 

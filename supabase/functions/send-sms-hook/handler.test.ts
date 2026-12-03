@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { createSendSmsHandler } from "./handler.ts";
 
-const RAW_SECRET = Buffer.from("super-secret-signing-key-32bytes").toString("base64");
+const RAW_SECRET = Buffer.from("FUxfm+AD7trnxPKZ7FZUzc7Ps2BZSadGXKdkp+uZW+w=").toString("base64");
 const HOOK_SECRET = `v1,whsec_${RAW_SECRET}`;
 
 function makeEnv(values: Record<string, string | undefined>) {

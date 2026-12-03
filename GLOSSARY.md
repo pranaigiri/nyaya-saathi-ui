@@ -27,3 +27,11 @@ _Avoid_: File upload, attachment, media
 **Application PDF**:
 The generated A4 printable document summarizing a **Legal Aid Application** along with its attached **Supporting Documents** appended as formatted pages.
 _Avoid_: Form PDF, receipt PDF, export
+
+**Guest Applicant**:
+A citizen who submits a **Legal Aid Application** without signing in; their **Supporting Documents** remain hidden in **Masked Tracking View** until they verify ownership by signing in.
+_Avoid_: Anonymous user, unauthenticated user
+
+**Masked Tracking View**:
+The privacy-preserving status view of a **Legal Aid Application** shown when tracking without an authenticated owner session, where **Supporting Document** previews and downloads are omitted.
+_Avoid_: Guest view, public view
