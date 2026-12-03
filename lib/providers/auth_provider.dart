@@ -8,6 +8,8 @@ import '../core/utils/phone_utils.dart';
 import '../models/profile.dart';
 
 typedef ResetPasswordFn = Future<void> Function(String email);
+typedef ResolvePhoneSigninFn = Future<void> Function(String e164Phone);
+typedef LinkGuestApplicationsFn = Future<int> Function();
 typedef SendPhoneOtpFn = Future<void> Function(String e164Phone);
 typedef VerifyPhoneOtpFn =
     Future<AuthResponse> Function({
@@ -51,6 +53,8 @@ class AuthProvider extends ChangeNotifier {
       'Unable to complete authentication. Please try again.';
 
   final ResetPasswordFn? resetPasswordFn;
+  final ResolvePhoneSigninFn? resolvePhoneSigninFn;
+  final LinkGuestApplicationsFn? linkGuestApplicationsFn;
   final SendPhoneOtpFn? sendPhoneOtpFn;
   final VerifyPhoneOtpFn? verifyPhoneOtpFn;
   final SignUpFn? signUpFn;
@@ -60,6 +64,8 @@ class AuthProvider extends ChangeNotifier {
 
   AuthProvider({
     this.resetPasswordFn,
+    this.resolvePhoneSigninFn,
+    this.linkGuestApplicationsFn,
     this.sendPhoneOtpFn,
     this.verifyPhoneOtpFn,
     this.signUpFn,
@@ -129,9 +135,9 @@ class AuthProvider extends ChangeNotifier {
       }
 
       // Fetch profile to validate role
-      final result = await _fetchProfile();
+      final result = await (fetchProfileFn ?? _fetchProfile)();
       if (result == 'citizen') {
-        NotificationService.instance.syncTokenWithBackend();
+        await _onCitizenAuthenticated();
       }
       _isLoading = false;
       notifyListeners();
@@ -162,8 +168,7 @@ class AuthProvider extends ChangeNotifier {
       _isLoading = false;
 
       if (result == 'citizen') {
-        (syncNotificationTokenFn ??
-            NotificationService.instance.syncTokenWithBackend)();
+        await _onCitizenAuthenticated();
       } else if (result == 'non_citizen') {
         _errorMessage =
             'Access denied. Only citizens may use this application.';
@@ -275,8 +280,7 @@ class AuthProvider extends ChangeNotifier {
         final result = await (fetchProfileFn ?? _fetchProfile)();
         _isLoading = false;
         if (result == 'citizen') {
-          (syncNotificationTokenFn ??
-              NotificationService.instance.syncTokenWithBackend)();
+          await _onCitizenAuthenticated();
         }
         notifyListeners();
         return result == 'citizen' ? 'citizen' : 'error';
@@ -396,6 +400,35 @@ class AuthProvider extends ChangeNotifier {
     return '+91${validation.normalized!}';
   }
 
+  Future<void> _defaultResolvePhoneSignin(String e164Phone) async {
+    await Supabase.instance.client.functions.invoke(
+      'resolve-phone-signin',
+      body: {'phone': e164Phone},
+    );
+  }
+
+  Future<int> _defaultLinkGuestApplications() async {
+    final res = await Supabase.instance.client.rpc(
+      'link_my_guest_applications',
+    );
+    if (res is int) return res;
+    return int.tryParse(res?.toString() ?? '') ?? 0;
+  }
+
+  Future<void> _onCitizenAuthenticated() async {
+    await _linkGuestApplicationsSafely();
+    (syncNotificationTokenFn ??
+        NotificationService.instance.syncTokenWithBackend)();
+  }
+
+  Future<void> _linkGuestApplicationsSafely() async {
+    try {
+      await (linkGuestApplicationsFn ?? _defaultLinkGuestApplications)();
+    } catch (_) {
+      // Best-effort post-login linking; do not block sign-in on transient RPC errors.
+    }
+  }
+
   /// Send an SMS OTP to a valid Indian (+91) mobile number via Supabase Phone Auth.
   Future<bool> sendPhoneOtp(String phone) async {
     final e164Phone = _validateIndianE164(phone);
@@ -407,6 +440,11 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
+      try {
+        await (resolvePhoneSigninFn ?? _defaultResolvePhoneSignin)(e164Phone);
+      } catch (_) {
+        // Fail-open so transient Edge Function unavailability does not block OTP dispatch.
+      }
       final sendOtp =
           sendPhoneOtpFn ??
           (targetPhone) =>
@@ -463,8 +501,7 @@ class AuthProvider extends ChangeNotifier {
       _isLoading = false;
 
       if (result == 'citizen') {
-        (syncNotificationTokenFn ??
-            NotificationService.instance.syncTokenWithBackend)();
+        await _onCitizenAuthenticated();
       } else {
         final failureMessage = result == 'non_citizen'
             ? 'Access denied. Only citizens may use this application.'

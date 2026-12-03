@@ -164,4 +164,107 @@ void main() {
       );
     });
   });
+
+  group('Ticket 04: existing-account phone resolution and guest linking', () {
+    test('sendPhoneOtp resolves existing phone before dispatching OTP and fails open if resolution throws', () async {
+      final events = <String>[];
+
+      final resolvingProvider = AuthProvider(
+        resolvePhoneSigninFn: (e164Phone) async {
+          events.add('resolve:$e164Phone');
+        },
+        sendPhoneOtpFn: (e164Phone) async {
+          events.add('send:$e164Phone');
+        },
+      );
+
+      expect(await resolvingProvider.sendPhoneOtp('9876501234'), isTrue);
+      expect(events, ['resolve:+919876501234', 'send:+919876501234']);
+
+      final failOpenEvents = <String>[];
+      final failOpenProvider = AuthProvider(
+        resolvePhoneSigninFn: (e164Phone) async {
+          failOpenEvents.add('resolve_failed');
+          throw Exception('Edge function temporarily unavailable');
+        },
+        sendPhoneOtpFn: (e164Phone) async {
+          failOpenEvents.add('send:$e164Phone');
+        },
+      );
+
+      expect(await failOpenProvider.sendPhoneOtp('9876501234'), isTrue);
+      expect(failOpenEvents, ['resolve_failed', 'send:+919876501234']);
+    });
+
+    test('verifyPhoneOtp links matching guest applications after active citizen profile is verified', () async {
+      final events = <String>[];
+
+      final authProvider = AuthProvider(
+        verifyPhoneOtpFn: ({required phone, required token}) async {
+          events.add('verify:$phone:$token');
+          return AuthResponse();
+        },
+        fetchProfileFn: () async {
+          events.add('fetchProfile');
+          return 'citizen';
+        },
+        linkGuestApplicationsFn: () async {
+          events.add('linkGuests');
+          return 2;
+        },
+        syncNotificationTokenFn: () {
+          events.add('syncToken');
+        },
+      );
+
+      final result = await authProvider.verifyPhoneOtp('9876501234', '123456');
+
+      expect(result, 'citizen');
+      expect(authProvider.hasDuplicateRegistrationError, isFalse);
+      expect(authProvider.errorMessage, isNull);
+      expect(events, [
+        'verify:+919876501234:123456',
+        'fetchProfile',
+        'linkGuests',
+        'syncToken',
+      ]);
+    });
+
+    test('verifyPhoneOtp does not link guest applications when profile is non_citizen or missing', () async {
+      var linked = false;
+
+      final nonCitizenProvider = AuthProvider(
+        verifyPhoneOtpFn: ({required phone, required token}) async => AuthResponse(),
+        fetchProfileFn: () async => 'non_citizen',
+        linkGuestApplicationsFn: () async {
+          linked = true;
+          return 0;
+        },
+      );
+
+      expect(await nonCitizenProvider.verifyPhoneOtp('9876501234', '123456'), 'non_citizen');
+      expect(linked, isFalse);
+    });
+
+    test('verifyPhoneOtp succeeds even if linkGuestApplicationsFn throws transiently', () async {
+      var syncedToken = false;
+
+      final authProvider = AuthProvider(
+        verifyPhoneOtpFn: ({required phone, required token}) async => AuthResponse(),
+        fetchProfileFn: () async => 'citizen',
+        linkGuestApplicationsFn: () async {
+          throw Exception('Transient RPC error');
+        },
+        syncNotificationTokenFn: () {
+          syncedToken = true;
+        },
+      );
+
+      final result = await authProvider.verifyPhoneOtp('9876501234', '123456');
+
+      expect(result, 'citizen');
+      expect(syncedToken, isTrue);
+      expect(authProvider.errorMessage, isNull);
+    });
+  });
 }
